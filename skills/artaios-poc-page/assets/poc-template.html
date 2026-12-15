@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Support desk - Artaios POC</title>
+<!--
+  Artaios POC page template. One file, inline CSS and JS, no build step, no CDN.
+  The SAMPLE_DATA is invented. Replace the use case, keep the structure:
+
+    1. CONFIG          one object
+    2. ARTAIOS CLIENT  the only code that calls fetch: runAgent(role, input, opts)
+    3. ACTIONS         every agentic button, as data
+    4. STATE           one plain JSON object + SAMPLE_DATA
+    5. VIEW            render(state) draws everything
+
+  Run:  python3 -m http.server 8090   then open http://localhost:8090/poc-template.html
+  (file:// does not work against the real API: its origin is "null")
+-->
+<style>
+  :root {
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --text: #1d2330;
+    --muted: #5d6779;
+    --primary: #4b4fd6;
+    --primary-contrast: #ffffff;
+    --border: #d9dde5;
+    --success: #1f7a4d;
+    --danger: #b3261e;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between;
+           padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 8px; }
+  main { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 16px; padding: 16px 20px; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; padding: 12px; } }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; }
+  .stack > * + * { margin-top: 12px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px;
+           background: var(--bg); border: 1px solid var(--border); color: var(--muted); }
+  .badge.demo { color: var(--primary); border-color: var(--primary); }
+  .muted { color: var(--muted); font-size: 13px; }
+  ul.list { list-style: none; margin: 0; padding: 0; }
+  ul.list li + li { margin-top: 6px; }
+  .ticket { width: 100%; text-align: left; background: var(--surface); color: var(--text);
+            border: 1px solid var(--border); border-radius: var(--radius); padding: 10px; cursor: pointer; font: inherit; }
+  .ticket[aria-current="true"] { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary) inset; }
+  button { font: inherit; cursor: pointer; border-radius: var(--radius); padding: 8px 14px;
+           border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+  button.primary { background: var(--primary); color: var(--primary-contrast); border-color: var(--primary); }
+  button.danger { color: var(--danger); border-color: var(--danger); }
+  button[disabled] { opacity: .55; cursor: not-allowed; }
+  :focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions .hint { flex-basis: 100%; }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  textarea { width: 100%; min-height: 110px; padding: 8px; font: inherit; color: var(--text);
+             background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .notice { border-radius: var(--radius); padding: 10px 12px; border: 1px solid var(--border); background: var(--bg); }
+  .notice.error { border-color: var(--danger); color: var(--danger); background: var(--surface); }
+  .notice.ok { border-color: var(--success); color: var(--success); background: var(--surface); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; }
+  pre.raw { white-space: pre-wrap; margin: 8px 0 0; font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Support desk <span class="muted">- Artaios POC</span></h1>
+  <div id="mode"></div>
+</header>
+<main id="app" aria-live="polite"></main>
+
+<script>
+/* ===================================================================
+ * 1. CONFIG - one object, nothing else.
+ *    Agent keys are the PUBLIC agents' agent_key values (never an API key).
+ *    The page origin (for example http://localhost:8090) must be on each agent's origin_url.
+ * =================================================================== */
+const CONFIG = {
+  baseUrl: "https://api.artaios.ai",
+  agents: {                           // one entry per agent role the page uses
+    triage: { key: "AGENT_KEY_HERE" },
+    writer: { key: "AGENT_KEY_HERE" }
+  },
+  demoMode: true                      // true = answers come from DEMO_FIXTURES, no network
+};
+</script>
+
+<script>
+/* ===================================================================
+ * 2. ARTAIOS CLIENT - the ONLY code in this page that calls fetch.
+ *
+ * runAgent(role, input, { sessionKey, fixture }) -> Promise<{ text, data, raw }>
+ *   role:       a key of CONFIG.agents
+ *   input:      the prompt string, built by an action
+ *   sessionKey: one Artaios session per (role, sessionKey); default = one per role
+ *   fixture:    demo mode only: key into DEMO_FIXTURES (the action id); ignored otherwise
+ *   text:       the last assistant message
+ *   data:       the parsed JSON block of the answer, or null
+ *   raw:        the full response, for debugging
+ * When the page becomes an Artaios app, this module alone is replaced.
+ * =================================================================== */
+/* ===================================================================
+ * Demo fixtures, part of the client (demoMode only): one entry per action id. A string, or a function of the
+ * prompt. They go through the same JSON-block parsing as real answers.
+ * =================================================================== */
+const DEMO_FIXTURES = {
+  classify_ticket: (input) => {
+    const urgent = /login|log in|blocks/i.test(input);
+    return "This looks like " + (urgent ? "an urgent access problem." : "a routine request.") +
+      "\n\n```json\n" + JSON.stringify(urgent
+        ? { category: "account", priority: "high", summary: "Customer cannot log in after a password reset and the whole team is blocked." }
+        : { category: "billing", priority: "medium", summary: "Customer asks for a correction or a feature that is not urgent." }, null, 2) + "\n```";
+  },
+  draft_reply: (input) => {
+    const id = (input.match(/ticket_id:\s*(\S+)/) || [])[1] || "T-0000";
+    return "I drafted a short reply and suggest waiting for the customer's answer.\n\n```json\n" + JSON.stringify({
+      proposal: {
+        what: "Save a reply draft and set the ticket to waiting for the customer.",
+        changes: [
+          { ticket_id: id, field: "reply_draft", value: "Hello, thank you for your message. We are looking into it and will come back to you shortly. Kind regards, Support team" },
+          { ticket_id: id, field: "status", value: "waiting_customer" }
+        ]
+      }
+    }, null, 2) + "\n```";
+  }
+};
+
+const ArtaiosClient = (() => {
+  const sessions = new Map();     // "role::sessionKey" -> session id (in memory only)
+  const running = new Set();      // session cache keys with a run in flight
+  const TIMEOUT_MS = 150000;      // server waits up to ~120 s by default
+
+  function readableError(status, body) {
+    let message = "";
+    if (body && body.error && body.error.message) message = body.error.message;
+    else if (body && body.detail) message = String(body.detail);
+    if (!message) message = "The Artaios API answered with status " + status + ".";
+    if (status === 401 || status === 403) {
+      message += " (Check the agent key, that the agent is public, and that this page's origin is on the agent's origin list. file:// pages never work.)";
+    }
+    return message;
+  }
+
+  async function call(method, path, body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    let response;
+    try {
+      response = await fetch(CONFIG.baseUrl + path, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal
+      });
+    } catch (err) {
+      throw new Error(err && err.name === "AbortError"
+        ? "The agent took too long to answer."
+        : "Could not reach Artaios. Is the page served from a registered origin (http://localhost:<port>) and the agent public?");
+    } finally {
+      clearTimeout(timer);
+    }
+    let json = null;
+    try { json = await response.json(); } catch (_) { /* non-JSON body */ }
+    if (!response.ok) throw new Error(readableError(response.status, json));
+    return json;
+  }
+
+  function contentToText(content) {
+    if (typeof content === "string") return content;
+    if (Array.isArray(content)) {
+      return content.map(b => (b && typeof b.text === "string") ? b.text : "").join("");
+    }
+    return "";
+  }
+
+  function lastAssistantText(raw) {
+    const messages = (raw && Array.isArray(raw.messages)) ? raw.messages : [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] && messages[i].role === "assistant") {
+        const text = contentToText(messages[i].content);
+        if (text.trim()) return text;
+      }
+    }
+    return "";
+  }
+
+  // Last ```json fenced block, parsed. No repair attempts: failure -> null.
+  function extractJson(text) {
+    const re = /```json\s*([\s\S]*?)```/gi;
+    let last = null, m;
+    while ((m = re.exec(text)) !== null) last = m[1];
+    if (last === null) return null;
+    try { return JSON.parse(last); } catch (_) { return null; }
+  }
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function demoRun(role, input, opts) {
+    await sleep(600);
+    const entry = DEMO_FIXTURES[opts.fixture];
+    if (entry === undefined) throw new Error("No demo fixture for \"" + opts.fixture + "\".");
+    const text = typeof entry === "function" ? entry(input) : entry;
+    return { text, data: extractJson(text), raw: { demo: true, role } };
+  }
+
+  async function runAgent(role, input, opts = {}) {
+    if (CONFIG.demoMode) return demoRun(role, input, opts);
+    const agent = CONFIG.agents[role];
+    if (!agent) throw new Error("Unknown agent role \"" + role + "\".");
+    if (!agent.key || agent.key === "AGENT_KEY_HERE") {
+      throw new Error("No agent key for role \"" + role + "\". Set it in CONFIG, or switch demoMode on.");
+    }
+    const cacheKey = role + "::" + (opts.sessionKey || "default");
+    if (running.has(cacheKey)) throw new Error("This agent is still working on the previous request.");
+    running.add(cacheKey);
+    try {
+      const key = encodeURIComponent(agent.key);
+      let sessionId = sessions.get(cacheKey);
+      if (!sessionId) {
+        const created = await call("GET", "/api/v1/sessions/from-agent/?agent_key=" + key);
+        sessionId = created && created.session_id;
+        if (!sessionId) throw new Error("Artaios did not return a session id.");
+        sessions.set(cacheKey, sessionId);
+      }
+      const raw = await call("POST",
+        "/api/v1/runtime/" + encodeURIComponent(sessionId) + "/execute/?agent_key=" + key,
+        { content: input });
+      const text = lastAssistantText(raw);
+      if (!text) throw new Error("The agent returned no answer.");
+      return { text, data: extractJson(text), raw };
+    } finally {
+      running.delete(cacheKey);
+    }
+  }
+
+  return { runAgent, extractJson, lastAssistantText };
+})();
+const runAgent = ArtaiosClient.runAgent;
+</script>
+
+<script>
+/* ===================================================================
+ * 3. ACTIONS - every agentic button is one entry. Buttons are rendered from this list.
+ *    input(state)  reads only state, returns the prompt (task + data for this click).
+ *                  The agent's role and rules live in the agent's system prompt in Artaios.
+ *    apply(state, data)  pure: old state + agent data -> new state. No DOM, no fetch.
+ * =================================================================== */
+const JSON_RULE = "Answer with a short explanation for a human, then exactly one JSON block in a fenced code block marked json with this shape: ";
+const ALLOWED_STATUS = ["open", "waiting_customer", "resolved"];
+
+function selectedTicket(state) {
+  return state.tickets.find(t => t.id === state.selectedId) || null;
+}
+function withTicket(state, id, patch) {
+  return { ...state, tickets: state.tickets.map(t => t.id === id ? { ...t, ...patch } : t) };
+}
+
+const ACTIONS = [
+  {
+    id: "classify_ticket",
+    label: "Classify ticket",
+    description: "Sets category and priority and summarizes the selected ticket in one sentence.",
+    agent: "triage",
+    needs: "ticket",                                   // UI hint: needs a selected ticket
+    input: (state) => {
+      const t = selectedTicket(state);
+      return "Task: classify this support ticket.\nticket_id: " + t.id + "\nsubject: " + t.subject +
+             "\ncustomer: " + t.customer + "\nmessage:\n" + t.body + "\n\n" +
+             JSON_RULE + '{"category": "billing|technical|account|other", "priority": "low|medium|high", "summary": "string"} . No other code blocks.';
+    },
+    output: { category: "billing|technical|account|other", priority: "low|medium|high", summary: "string" },
+    apply: (state, data) => withTicket(state, state.selectedId, {
+      analysis: {
+        category: String(data.category || "other"),
+        priority: String(data.priority || "medium"),
+        summary: String(data.summary || "")
+      }
+    })
+  },
+  {
+    id: "draft_reply",
+    label: "Draft reply",
+    description: "Proposes a reply text and a status change for the selected ticket. Nothing changes until you apply it.",
+    agent: "writer",
+    needs: "ticket",
+    proposes: true,
+    input: (state) => {
+      const t = selectedTicket(state);
+      return "Task: draft a short, friendly reply to this support ticket and propose the new ticket status.\nticket_id: " + t.id +
+             "\nsubject: " + t.subject + "\nmessage:\n" + t.body + "\n\n" +
+             JSON_RULE + '{"proposal": {"what": "string", "changes": [{"ticket_id": "string", "field": "reply_draft|status", "value": "string"}]}} . No other code blocks.';
+    },
+    output: { proposal: { what: "string", changes: [{ ticket_id: "string", field: "reply_draft|status", value: "string" }] } },
+    // Propose, never write: the proposal waits in state.proposal for Apply or Discard.
+    apply: (state, data) => ({
+      ...state,
+      proposal: {
+        source: "draft_reply",
+        what: String((data.proposal && data.proposal.what) || "Proposed changes"),
+        changes: ((data.proposal && data.proposal.changes) || []).map(c => ({
+          ticket_id: String(c.ticket_id), field: String(c.field), value: String(c.value)
+        }))
+      }
+    })
+  }
+];
+
+// Apply / Discard of a proposal: the only code that turns a proposal into real changes.
+// Only whitelisted fields and values are written, whatever the agent proposed.
+function applyProposal(state) {
+  if (!state.proposal) return state;
+  let next = state;
+  for (const c of state.proposal.changes) {
+    if (!next.tickets.some(t => t.id === c.ticket_id)) continue;
+    if (c.field === "reply_draft") next = withTicket(next, c.ticket_id, { reply_draft: c.value });
+    else if (c.field === "status" && ALLOWED_STATUS.includes(c.value)) next = withTicket(next, c.ticket_id, { status: c.value });
+  }
+  return { ...next, proposal: null };
+}
+function discardProposal(state) { return { ...state, proposal: null }; }
+</script>
+
+<script>
+/* ===================================================================
+ * 4. STATE - one plain JSON object with everything the page shows.
+ *    SAMPLE_DATA is invented. Optional persistence under one key; the page works without it.
+ * =================================================================== */
+const SAMPLE_DATA = {
+  tickets: [
+    { id: "T-1001", customer: "Brightwater Demo GmbH", subject: "Invoice shows wrong VAT rate",
+      body: "Hello, the invoice from last week charges 19% VAT but our contract says 7% for the training services. Please correct it.",
+      status: "open", reply_draft: "", analysis: null },
+    { id: "T-1002", customer: "Example Logistics AG", subject: "Cannot log in after password reset",
+      body: "I reset my password twice but the login page still says the credentials are invalid. This blocks our whole team since this morning.",
+      status: "open", reply_draft: "", analysis: null },
+    { id: "T-1003", customer: "Sample Bakery e.K.", subject: "Question about export formats",
+      body: "Can we export the monthly report as CSV and not only as PDF? We would like to open it in a spreadsheet.",
+      status: "open", reply_draft: "", analysis: null }
+  ]
+};
+
+const STORAGE_KEY = "artaios-poc-template-v1";
+
+function initialState() {
+  return {
+    ...JSON.parse(JSON.stringify(SAMPLE_DATA)),
+    selectedId: SAMPLE_DATA.tickets[0].id,
+    proposal: null,
+    ui: { running: {}, error: null, unreadable: null, notice: null }
+  };
+}
+function loadState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (saved && Array.isArray(saved.tickets)) {
+      return { ...initialState(), ...saved, ui: initialState().ui };
+    }
+  } catch (_) { /* no storage or bad JSON: start fresh */ }
+  return initialState();
+}
+function saveState() {
+  try {
+    const { ui, ...persistent } = state;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(persistent));
+  } catch (_) { /* storage unavailable: fine */ }
+}
+
+let state = initialState();
+function setState(next) { state = next; saveState(); render(state); }
+
+// The one generic runner for every action.
+async function runAction(actionId) {
+  const action = ACTIONS.find(a => a.id === actionId);
+  if (!action || state.ui.running[actionId]) return;
+  if (action.needs === "ticket" && !selectedTicket(state)) return;
+  setState({ ...state, ui: { ...state.ui, running: { ...state.ui.running, [actionId]: true }, error: null, unreadable: null, notice: null } });
+  let result = null, failure = null;
+  try {
+    const prompt = action.input(state);
+    const answer = await runAgent(action.agent, prompt, { sessionKey: state.selectedId, fixture: action.id });
+    if (answer.data === null) result = { unreadable: { actionId, text: answer.text } };
+    else result = { state: action.apply(state, answer.data) };
+  } catch (err) {
+    failure = { actionId, message: (err && err.message) ? err.message : "Something went wrong." };
+  }
+  const running = { ...state.ui.running, [actionId]: false };
+  if (failure) setState({ ...state, ui: { ...state.ui, running, error: failure } });
+  else if (result.unreadable) setState({ ...state, ui: { ...state.ui, running, unreadable: result.unreadable } });
+  else setState({ ...result.state, ui: { ...result.state.ui, running } });
+}
+</script>
+
+<script>
+/* ===================================================================
+ * 5. VIEW - render(state) draws the whole page from state.
+ *    Text is only ever inserted with textContent (el() below), never as HTML,
+ *    so agent answers and data can not become markup. Handlers change state, then render.
+ * =================================================================== */
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? "" : String(v));
+  }
+  for (const child of children.flat()) {
+    if (child === null || child === undefined || child === false) continue;
+    node.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+  }
+  return node;
+}
+
+function renderMode() {
+  return CONFIG.demoMode
+    ? el("span", { class: "badge demo" }, "Demo mode: answers are sample data, no network")
+    : el("span", { class: "badge" }, "Live: Artaios agents");
+}
+
+function renderTickets(s) {
+  return el("section", { class: "panel", "aria-labelledby": "h-tickets" },
+    el("h2", { id: "h-tickets" }, "Tickets"),
+    el("ul", { class: "list" }, s.tickets.map(t =>
+      el("li", {},
+        el("button", {
+          type: "button", class: "ticket", id: "ticket-" + t.id,
+          disabled: Object.values(s.ui.running).some(Boolean),   // no switching while an agent works
+          "aria-current": t.id === s.selectedId ? "true" : false,
+          onclick: () => setState({ ...state, selectedId: t.id, proposal: null, ui: { ...state.ui, error: null, unreadable: null } })
+        },
+          el("strong", {}, t.id + "  " + t.subject),
+          el("div", { class: "muted" }, t.customer + " - " + t.status +
+            (t.analysis ? " - " + t.analysis.priority + " " + t.analysis.category : ""))
+        )))));
+}
+
+function renderActions(s) {
+  const ticket = selectedTicket(s);
+  return el("div", { class: "actions" },
+    ACTIONS.map(a => {
+      const busy = !!s.ui.running[a.id];
+      return el("button", {
+        type: "button", class: "primary", id: "btn-" + a.id,
+        disabled: busy || (a.needs === "ticket" && !ticket),
+        "aria-busy": busy ? "true" : false,
+        title: a.description,
+        onclick: () => runAction(a.id)
+      }, busy ? a.label + "..." : a.label);
+    }),
+    el("p", { class: "muted hint" }, ACTIONS.map(a => a.label + ": " + a.description).join("  ")));
+}
+
+function renderNotices(s) {
+  const out = [];
+  if (s.ui.error) {
+    const retry = ACTIONS.find(a => a.id === s.ui.error.actionId);
+    out.push(el("div", { class: "notice error", role: "alert" },
+      el("div", {}, s.ui.error.message),
+      retry ? el("button", { type: "button", id: "retry", onclick: () => runAction(retry.id) }, "Retry") : null));
+  }
+  if (s.ui.unreadable) {
+    out.push(el("div", { class: "notice error", role: "alert" },
+      el("div", {}, "The agent's answer could not be read."),
+      el("pre", { class: "raw" }, s.ui.unreadable.text),
+      el("button", { type: "button", id: "retry", onclick: () => runAction(s.ui.unreadable.actionId) }, "Retry")));
+  }
+  return out;
+}
+
+function renderProposal(s) {
+  if (!s.proposal) return null;
+  return el("section", { class: "panel", "aria-labelledby": "h-proposal" },
+    el("h2", { id: "h-proposal" }, "Proposal from the agent"),
+    el("p", {}, s.proposal.what),
+    el("ul", { class: "list" }, s.proposal.changes.map(c =>
+      el("li", { class: "notice" }, c.ticket_id + " / " + c.field + ": " + c.value))),
+    el("div", { class: "actions" },
+      el("button", { type: "button", class: "primary", id: "apply", onclick: () => setState(applyProposal(state)) }, "Apply"),
+      el("button", { type: "button", class: "danger", id: "discard", onclick: () => setState(discardProposal(state)) }, "Discard")));
+}
+
+function renderDetail(s) {
+  const t = selectedTicket(s);
+  if (!t) return el("section", { class: "panel" }, el("p", { class: "muted" }, "Select a ticket."));
+  return el("section", { class: "panel stack", "aria-labelledby": "h-detail" },
+    el("h2", { id: "h-detail" }, t.id + "  " + t.subject),
+    el("p", {}, t.body),
+    t.analysis ? el("dl", { class: "kv" },
+      el("dt", {}, "Category"), el("dd", {}, t.analysis.category),
+      el("dt", {}, "Priority"), el("dd", {}, t.analysis.priority),
+      el("dt", {}, "Summary"), el("dd", {}, t.analysis.summary)) : null,
+    renderActions(s),
+    renderNotices(s),
+    renderProposal(s),
+    el("div", {},
+      el("label", { for: "reply" }, "Reply draft"),
+      el("textarea", {
+        id: "reply", rows: "5",
+        onchange: (e) => setState(withTicket(state, t.id, { reply_draft: e.target.value }))
+      }, t.reply_draft)),
+    el("p", { class: "muted" }, "Status: " + t.status));
+}
+
+function render(s) {
+  const app = document.getElementById("app");
+  const focusId = document.activeElement && document.activeElement.id;
+  app.replaceChildren(renderTickets(s), renderDetail(s));
+  document.getElementById("mode").replaceChildren(renderMode());
+  const again = focusId && document.getElementById(focusId);
+  if (again && !again.disabled) again.focus();
+}
+
+if (typeof document !== "undefined" && document.getElementById("app")) {
+  state = loadState();
+  render(state);
+}
+</script>
+</body>
+</html>

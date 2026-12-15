@@ -1,0 +1,14 @@
+# Secrets and local config: never commit keys
+.env
+.env.*
+*.key
+*.pem
+secrets/
+# Python and tooling
+__pycache__/
+*.pyc
+.venv/
+.DS_Store
+node_modules/
+# Local test output
+*.log
