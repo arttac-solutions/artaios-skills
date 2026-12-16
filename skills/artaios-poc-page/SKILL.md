@@ -67,7 +67,7 @@ Keep them as separate, clearly commented `<script>` sections (or inlined ES modu
    //   input: a string (the prompt), built by an action
    //   sessionKey: reuse one Artaios session per (role, sessionKey); default = one per role
    //   text:  the last assistant message
-   //   data:  the parsed JSON block from the answer, or null
+   //   data:  the answer parsed as JSON (whole answer, else last ```json block), or null
    //   raw:   the full response, for debugging
    ```
    It creates the session lazily (`from-agent`), caches the session id in memory, runs `execute`, extracts the answer, parses the JSON, and throws an `Error` with a readable message on failure. With `demoMode` it returns entries from `DEMO_FIXTURES` instead. **Nothing else in the page calls `fetch`.** When the page becomes an Artaios app, this module alone is replaced. (The template passes one extra, demo-only option, `fixture`, to pick the fixture; real mode ignores it.)
@@ -107,7 +107,9 @@ Each action's prompt ends with an instruction like this, filled with its `output
 
 > Answer with a short explanation for a human, then exactly one JSON block in a fenced code block marked `json` with this shape: `{...}`. No other code blocks.
 
-The client takes the **last** ```` ```json ```` block of the answer, `JSON.parse`s it and returns it as `data`. If parsing fails, return `data: null` and show the `text` plus "The agent's answer could not be read" next to the button, with a Retry. **Do not repair JSON with regexes.**
+Optional: an agent that only returns data may use **structured output** instead (`artaios-agent-builder`, `references/structured-output.md`). Its whole answer is then the bare JSON object, with no explanation and no fenced block. The REST validator does not check the field types, and a failed structured answer comes back as plain text, so test the agent once before you build on it. The text-plus-JSON-block answer stays the default.
+
+The client accepts both forms: it first tries `JSON.parse` on the whole answer; if that fails, it takes the **last** ```` ```json ```` block and parses that. It returns the result as `data`. If both fail, return `data: null` and show the `text` plus "The agent's answer could not be read" next to the button, with a Retry. **Do not repair JSON with regexes.**
 
 Put the agent's role and rules into the **agent's system prompt in Artaios**, not into every page prompt. The page prompt carries only the task and the data for this click. Note each agent's system prompt and settings in the handover.
 

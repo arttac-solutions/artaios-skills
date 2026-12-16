@@ -4,7 +4,7 @@ An agent normally answers in free text. With `structured_output` it answers with
 
 Source paths are relative to the platform's `backend/` folder. **Checked** = run against the real config models or schema code (throwaway script, no LLM calls). Everything else is from reading the code; **unverified** marks what could not be confirmed.
 
-Use it only in a multi-step `workflow` where something reads the fields. For a single agent, or for a button agent that must return "a short explanation plus one JSON block", use a text answer and describe the JSON in the system prompt (see `references/prompts.md`): structured output replaces the whole answer by the bare JSON object.
+Use it only in a multi-step `workflow` where something reads the fields. For a single agent, or for a button agent that must return "a short explanation plus one JSON block", use a text answer and describe the JSON in the system prompt (see `references/prompts.md`): structured output replaces the whole answer by the bare JSON object. (The POC page client in `artaios-poc-page` accepts both forms, so a button agent may use structured output when it needs no explanation text.)
 
 ## 1. Config format
 

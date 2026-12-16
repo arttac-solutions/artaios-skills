@@ -103,7 +103,7 @@ const CONFIG = {
  *   sessionKey: one Artaios session per (role, sessionKey); default = one per role
  *   fixture:    demo mode only: key into DEMO_FIXTURES (the action id); ignored otherwise
  *   text:       the last assistant message
- *   data:       the parsed JSON block of the answer, or null
+ *   data:       the answer parsed as JSON (whole answer, else last ```json block), or null
  *   raw:        the full response, for debugging
  * When the page becomes an Artaios app, this module alone is replaced.
  * =================================================================== */
@@ -192,8 +192,13 @@ const ArtaiosClient = (() => {
     return "";
   }
 
-  // Last ```json fenced block, parsed. No repair attempts: failure -> null.
+  // The whole answer as JSON (agent with structured output), else the last
+  // ```json fenced block. No repair attempts: failure -> null.
   function extractJson(text) {
+    const whole = (text || "").trim();
+    if (whole.startsWith("{") || whole.startsWith("[")) {
+      try { return JSON.parse(whole); } catch (_) { /* fall back to the fenced block */ }
+    }
     const re = /```json\s*([\s\S]*?)```/gi;
     let last = null, m;
     while ((m = re.exec(text)) !== null) last = m[1];
