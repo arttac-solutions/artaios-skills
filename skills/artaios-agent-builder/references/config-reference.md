@@ -50,7 +50,7 @@ agents:
 
 ## Fixed pipeline with a branch (advanced)
 
-Only when fixed step order or a branch is required. A later step reads a field of an earlier step as `{{ step_name.output.field }}` when that step declares `structured_output` (more in `multi-agent.md`).
+Only when fixed agent order or a branch is required. A later agent reads a field of an earlier agent as `{{ <agent_name>.output.<field> }}` when that agent declares `structured_output` (more in `multi-agent.md`).
 
 ```yaml
 architecture: workflow
@@ -82,15 +82,15 @@ edges:
   - {from: replier, to: END}
 ```
 
-Notes: details and more examples are in `multi-agent.md` (graphs, branches, supervisor teams), `structured-output.md` (answer fields, allowed types, how the JSON comes back) and `variables.md` (`variables`, `{{ ... }}` templates, passing values with `inputs`). Short version: branch conditions are always decided by a model, never evaluated as code; quote the routing keys `"yes"`/`"no"` in YAML; a step can read `{{ step.output.field }}` only from steps that ran before it. The in-product builder refuses answer fields on single agents and teams; the REST validator does not, so decide deliberately.
+Notes: details and more examples are in `multi-agent.md` (graphs, branches, supervisor teams), `structured-output.md` (answer fields, allowed types, how the JSON comes back) and `variables.md` (`variables`, `{{ ... }}` templates, passing values with `inputs`). Short version: branch conditions are always decided by a model, never evaluated as code; quote the routing keys `"yes"`/`"no"` in YAML; an agent can read `{{ <agent_name>.output.<field> }}` only from agents that ran before it. The in-product builder refuses answer fields on single agents and teams; the REST validator does not, so decide deliberately.
 
 ## Field details
 
 Every field below, one line each, with defaults and source references, is in `sub-configs.md`. The short version:
 
-**SystemConfig**: `name` (3+ chars), `description`, `architecture` (`workflow` or `supervisor`; the other enum values pass validation but do not run), `entry_point`, `agents`, `edges`, `variables` (`variables.md`), `save_messages` (default true), `persistent_state` (default true), `recursion_limit` (10 to 200, default 50; leave it unless a loop needs more), `memory_config`, `platform_defaults`.
+**SystemConfig**: `name` (3+ chars), `description`, `architecture` (`workflow` or `supervisor`), `entry_point`, `agents`, `edges`, `variables` (`variables.md`), `save_messages` (default true), `persistent_state` (default true), `recursion_limit` (10 to 200, default 50; leave it unless a loop needs more), `memory_config`, `platform_defaults`.
 
-**Agent (react_agent)**: `name`, `agent_type`, `description`, `prompt_config`, `llm_config`, `tools`, `knowledge_bases`, `kb_retrieval_mode` (`tool`|`static`), `max_iterations`, `streaming_config`, `structured_output` (`structured-output.md`), `variable_assignments` (`variables.md`), `skills`, `skills_scope`, `sandbox`, `memory_config`, `metadata`. `dependencies` and `outputs` are accepted but the runtime ignores them. Prefer to set only `name`, `agent_type`, `description`, `prompt_config`, and when needed `tools` / `knowledge_bases`.
+**Agent (react_agent)**: `name`, `agent_type`, `description`, `prompt_config`, `llm_config`, `tools`, `knowledge_bases`, `kb_retrieval_mode` (`tool`|`static`), `max_iterations`, `streaming_config`, `structured_output` (`structured-output.md`), `variable_assignments` (`variables.md`), `skills`, `skills_scope`, `sandbox`, `memory_config`, `metadata`. Do not use `dependencies` and `outputs`; they are being removed. Prefer to set only `name`, `agent_type`, `description`, `prompt_config`, and when needed `tools` / `knowledge_bases`.
 
 **prompt_config**: `system_prompt` (the only place templates work besides edge conditions), `few_shot_examples` (`{input, output}`), `include_history` (`true`, `false` or a positive integer), `include_user_input`, `include_media_in_history`, `include_internal_messages`. For a button agent that gets one self-contained prompt per click, `include_history: false` keeps runs independent in a reused session; the page client reuses a session per (role, sessionKey), so decide deliberately.
 
@@ -116,9 +116,8 @@ Every field below, one line each, with defaults and source references, is in `su
 | Tool object without `name`: `{"tool_type": "tavily_search"}` | valid |
 | Unknown key on an agent (`extra_field`) | error `Unknown field 'extra_field' in agent 'triage'` |
 | `tools: ["no_such_tool"]` | error `Tool 'no_such_tool' not found in registry or access denied` |
-| `structured_output` type `enum[a,b]` or `str[]` | valid (types are parsed only when the agent runs; see `structured-output.md`) |
-| `{{ ghost.output.x }}` naming no agent, or `{{ variables.nope }}` | valid (a typo gives an empty value or a literal placeholder at run time) |
-| `architecture: routing` (also `orchestration`, `collaboration`) | valid, but the run fails: only `workflow` and `supervisor` execute |
+| `structured_output` type `enum[a,b]` or `str[]` | error on save (use only the listed types; see `structured-output.md`) |
+| `{{ ghost.output.x }}` naming no agent, or `{{ variables.nope }}` | valid (a typo or a missing variable gives an empty string at run time) |
 | `variable_assignments` naming an undeclared variable or a missing structured field | error |
 | Variable named `history`, `user_input`, `full_history`, `prompts` or `variables` | error (reserved) |
 | `supervisor` agent with `edges`, or in a `workflow` | error |

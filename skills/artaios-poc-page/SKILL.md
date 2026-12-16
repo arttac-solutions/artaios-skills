@@ -62,10 +62,11 @@ Keep them as separate, clearly commented `<script>` sections (or inlined ES modu
    ```
 2. **ARTAIOS CLIENT**: the only code that makes network calls. Exactly this interface:
    ```js
-   // runAgent(role, input, { sessionKey }) -> Promise<{ text, data, raw }>
+   // runAgent(role, input, { sessionKey, inputs }) -> Promise<{ text, data, raw }>
    //   role:  a key of CONFIG.agents
    //   input: a string (the prompt), built by an action
    //   sessionKey: reuse one Artaios session per (role, sessionKey); default = one per role
+   //   inputs: optional values for the agent's variables, sent as `inputs` on execute
    //   text:  the last assistant message
    //   data:  the answer parsed as JSON (whole answer, else last ```json block), or null
    //   raw:   the full response, for debugging
@@ -79,13 +80,15 @@ Keep them as separate, clearly commented `<script>` sections (or inlined ES modu
      description: "Finds risky clauses and rates them.",   // one sentence
      agent: "reviewer",             // a role from CONFIG.agents
      input: (state) => `...prompt built only from state...`,
+     // inputs: (state) => ({ tone: state.settings.tone }),   // optional: values for the agent's variables
      output: { risks: [{ clause: "string", severity: "low|medium|high", reason: "string" }], summary: "string" },
      apply: (state, data) => ({ ...state, risks: data.risks, summary: data.summary })
    }];
    ```
    - `input` reads only from `state` and returns the prompt. It includes the instruction to answer with the JSON block and states the `output` shape.
+   - `inputs` (optional) returns values for variables the agent declares; the system prompt reads them as `{{ variables.name }}` (`artaios-agent-builder/references/variables.md`). Use it for settings the user picks on the page.
    - `apply` is a pure function: old state + agent data -> new state. No DOM, no fetch.
-   - One generic runner executes any action: `state = action.apply(state, (await runAgent(action.agent, action.input(state))).data)`, then re-renders. Buttons are rendered from `ACTIONS`, not hand-written.
+   - One generic runner executes any action: `state = action.apply(state, (await runAgent(action.agent, action.input(state), { inputs: action.inputs?.(state) })).data)`, then re-renders. Buttons are rendered from `ACTIONS`, not hand-written.
 4. **STATE**: one plain JSON object holding everything the page shows (business records, action results, selection). Sample data lives in `SAMPLE_DATA` and is loaded into `state` at start. No data hidden in the DOM. `localStorage` under one key is allowed; the page must work without it.
 5. **VIEW**: `render(state)` draws the whole page from `state`. Event handlers only change `state` (directly for user edits, through an action for agent work) and call `render`.
 

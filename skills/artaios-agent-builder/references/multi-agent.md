@@ -4,17 +4,16 @@ How an Artaios config runs more than one agent: the two architectures that work,
 
 Source paths are relative to the platform's `backend/` folder. **Checked** = run against the real config models or validator (throwaway script, no LLM calls). The example configs below were loaded through `SystemConfig` and `ConfigValidator` (all valid, no warnings); they were **not executed against a live model**. **Unverified** marks what could not be confirmed.
 
-Default rule (from the platform's own builder guide, `codebase/amas/framework/tools/agent_config_files/building_guide.txt`): use one `react_agent` for almost everything, including chained actions. Use a supervisor team only when the human explicitly wants separate specialist roles, and a multi-step workflow only when a fixed order or a branch is required.
+Default rule (from the platform's own builder guide, `codebase/amas/framework/tools/agent_config_files/building_guide.txt`): use one `react_agent` for almost everything, including chained actions. Use a supervisor team only when the human explicitly wants separate specialist roles, and a multi-agent workflow only when a fixed order or a branch is required.
 
 ## 1. Architectures
 
-`architecture` is an enum with five values (`codebase/amas/framework/core/types/architecture_types.py` `ArchitectureType`), but only two run (`codebase/amas/framework/execution_layer/system/system_manager.py` `_setup_architecture`):
+Two architectures exist:
 
 | Value | Status |
 |---|---|
 | `workflow` (default) | Runs. Agents are graph nodes wired by `edges`. One agent needs no edges. |
 | `supervisor` | Runs. One `supervisor` agent hands work to its `supervised_agents`; no `edges` allowed. |
-| `routing`, `orchestration`, `collaboration` | **Pass validation, fail at run time** with `Unsupported architecture type ... Available types: ['workflow', 'supervisor']` (**checked**: a `routing` config with one agent validates). Do not use. |
 
 Agent types: only `react_agent` and `supervisor` exist (**checked**: `llm_agent` -> `agent_type 'llm_agent' not found in registry`). A `supervisor` agent is allowed only in a `supervisor` architecture, exactly one per config; nested supervisors are rejected (`SystemConfig.validate_agents_for_architecture`, **checked**).
 
@@ -32,7 +31,7 @@ All agents of one run read and write one state object (`codebase/amas/framework/
 | `variables` | the declared variables | `{{ variables.x }}`, `variable_assignments` |
 | `agent_instructions` | supervisor -> worker hand-over notes (section 3) | the worker's first prompt |
 
-Defaults mean a later agent sees **everything** the earlier ones said (`include_history: true`, `include_internal_messages: true`). To make a step independent of the transcript and give it exactly the data it needs, set `prompt_config.include_history: false` and pass values with `{{ step.output.field }}` or `{{ variables.x }}` (see `references/variables.md`). The user's latest message is still included while `include_user_input` is true (default).
+Defaults mean a later agent sees **everything** the earlier ones said (`include_history: true`, `include_internal_messages: true`). To make an agent independent of the transcript and give it exactly the data it needs, set `prompt_config.include_history: false` and pass values with `{{ <agent_name>.output.<field> }}` or `{{ variables.x }}` (see `references/variables.md`). The user's latest message is still included while `include_user_input` is true (default).
 
 Each agent has its own `tools`, `knowledge_bases` and `llm_config`; only the state is shared. Tools, approvals, sandboxes and memory are per agent. REST has no human approval: keep approval-gated tools off every agent that runs over REST (see `SKILL.md`).
 
@@ -130,15 +129,15 @@ Limits and gotchas:
 A `workflow` config is a LangGraph graph (`codebase/amas/framework/architecture/workflow.py` `WorkflowAssembly`):
 
 - `entry_point`: name of the first agent (or `START`). The platform wires `START -> entry_point` itself; the explicit `{"from": "START", "to": "<entry>"}` edge that the platform's own starter configs include is harmless and conventional. Do not point a `START` edge at a *different* agent than `entry_point` (both would start; **unverified**).
-- Static edge: `{"from": "A", "to": "B"}`. Keys are literally `from` and `to`. `START` and `END` (also `__start__`/`__end__`) are the graph ends. A step with no outgoing edge ends the run.
+- Static edge: `{"from": "A", "to": "B"}`. Keys are literally `from` and `to`. `START` and `END` (also `__start__`/`__end__`) are the graph ends. An agent with no outgoing edge ends the run.
 - Cycles are allowed and not checked by the validator (**checked**: a loop validates). They are bounded by `recursion_limit` and each agent's `max_iterations`.
 - Unreachable agents give a warning, not an error. Unknown edge endpoints are errors. `edges` on one agent only produce a "doesn't need edges" suggestion (**checked**).
 - Several outgoing static edges from one agent are not a supported pattern; branch with a conditional edge instead (parallel fan-out behaviour is **unverified**).
-- Dependencies between steps are expressed only by edge order plus templates. The agent fields `dependencies` (list of `{"agent": "<name>"}`) and `outputs` (list of strings) are accepted but nothing in the runtime reads them (searched `codebase/amas`; the source marks them TODO in `config_types.py` `BaseAgentConfig`). Leave them out.
+- Order between agents comes only from edges plus templates. Do not use the agent fields `dependencies` and `outputs`; they are being removed.
 
 ### Example 2: linear pipeline passing structured output (validated)
 
-Step 1 extracts facts as JSON (hidden from the response), assigns one field to a variable, and step 2 writes a reply from the fields. The caller can override `tone` per execute call with `inputs`.
+The first agent extracts facts as JSON (hidden from the response), assigns one field to a variable, and the second agent writes a reply from the fields. The caller can override `tone` per execute call with `inputs`.
 
 ```json
 {
@@ -245,7 +244,7 @@ An edge with a `condition` is a branch (`codebase/amas/framework/execution_layer
 
 How it runs (`boolean_edge.py`, `literal_edge.py`, `workflow.py` `_create_condition_evaluator`):
 
-1. The `condition` text is template-substituted like a prompt (`{{ step.output.field }}`, `{{ variables.x }}`, ...).
+1. The `condition` text is template-substituted like a prompt (`{{ <agent_name>.output.<field> }}`, `{{ variables.x }}`, ...).
 2. The result is wrapped in a fixed routing prompt (`boolean_routing.txt` / `literal_routing.txt`) and sent as one schema-constrained model call. The model gets **only this text** (the call passes an empty context), not the conversation. Everything the decision needs must be put in with placeholders. For `literal`, write the condition as rules ("pick X for ..., Y for ..."); the prompt tells the model to apply the rules exactly.
 3. Up to 3 attempts. An answer that is not `yes`/`no` (boolean) or not one of `possible_outputs` or `END` (literal) counts as a failed attempt. If all fail, a `ConditionError` event is emitted and the run goes to `END` (it does not take a default branch).
 4. `END` can be used as a target in `routing` or `possible_outputs`; it is always an allowed output.

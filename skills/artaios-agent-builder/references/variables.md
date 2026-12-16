@@ -1,6 +1,6 @@
 # Variables and templates
 
-Everything an agent config can carry between steps or receive from the caller: declared `variables`, the `{{ ... }}` template syntax, `variable_assignments`, and how the values arrive over REST.
+Everything an agent config can carry between agents or receive from the caller: declared `variables`, the `{{ ... }}` template syntax, `variable_assignments`, and how the values arrive over REST.
 
 Source paths are relative to the platform's `backend/` folder. Behaviour marked **checked** was run against the real config models and runtime functions (a throwaway script, no LLM calls); everything else is from reading the code. Items that could not be confirmed say **unverified**.
 
@@ -54,8 +54,8 @@ Tokens (checked unless stated):
 | Token | Resolves to |
 |---|---|
 | `{{ variables.name }}` | The variable's current value. Strings as is; dict/list as JSON text; bool as `True`/`False`. Only a flat name: `{{ variables.d.a }}` is **not** resolved (placeholder stays). |
-| `{{ step.output.field }}` | Field `field` of the structured output of agent `step` (the agent must have `structured_output`). Nested dict/list values are rendered as JSON text; bool as `True`/`False`; a missing field becomes an empty string. |
-| `{{ step.output }}` | If `step` has a structured output: the whole object as JSON text. Otherwise the text of that agent's last assistant message (user-visible or internal). Empty string if it has not answered yet. |
+| `{{ <agent_name>.output.<field> }}` | Field `field` of the structured output of the agent named `<agent_name>` (the agent must have `structured_output`). Nested dict/list values are rendered as JSON text; bool as `True`/`False`; a missing field becomes an empty string. |
+| `{{ <agent_name>.output }}` | If that agent has a structured output: the whole object as JSON text. Otherwise the text of that agent's last assistant message (user-visible or internal). Empty string if it has not answered yet. |
 | `{{ user_input }}` | Text of the latest user message (text blocks only). |
 | `{{ history }}` / `{{ history[N] }}` | User-visible conversation as text, all or the last N messages. |
 | `{{ full_history }}` / `{{ full_history[N] }}` | Same including hidden agents' messages and tool calls. |
@@ -63,18 +63,18 @@ Tokens (checked unless stated):
 
 Substitution is repeated up to 10 passes, so a variable value that itself contains `{{ ... }}` is expanded too.
 
-`step` must be an agent name from the same config. The platform does not check at validation time that a placeholder names an existing agent, field or variable (**checked**: `{{ ghost.output.y }}` and `{{ variables.nope }}` validate). A typo gives an empty string or a literal placeholder at run time, not an error.
+`<agent_name>` must be an agent name from the same config. The platform does not check at validation time that a placeholder names an existing agent, field or variable (**checked**: `{{ ghost.output.y }}` and `{{ variables.nope }}` validate). A typo or a missing variable gives an empty string at run time, not an error.
 
 ### What happens with a missing value
 
 | Reference | Result at run time (**checked**) |
 |---|---|
-| `{{ variables.x }}`, `x` not in state | The placeholder stays in the text (normalised to `{{variables.x}}`, no spaces). The model sees it literally. |
-| `{{ step.output.field }}`, no such field or step has not run | Empty string. |
-| `{{ step.output }}`, step has not answered | Empty string. |
+| `{{ variables.x }}`, `x` not in state | Empty string (like a missing `{{ <agent_name>.output.<field> }}`). |
+| `{{ <agent_name>.output.<field> }}`, no such field or that agent has not run | Empty string. |
+| `{{ <agent_name>.output }}`, that agent has not answered | Empty string. |
 | Unknown token such as `{{ nosuch.thing }}` | Empty string. |
 
-So order matters: a step can only read the output of steps that ran **before** it (upstream in `edges`). Reading a later step yields an empty string.
+So order matters: an agent can only read the output of agents that ran **before** it (upstream in `edges`). Reading a later agent yields an empty string.
 
 ## 3. How a value gets into `variables`
 
@@ -94,7 +94,7 @@ Rules that surprise people (all **checked**):
 - **`required`** is enforced only on the **first** execution of a session (while no stored variables exist). Later turns reuse stored values. Error text: `Required variable 'x' not provided and has no default`. An empty value for a required variable is also an error (`has empty value`); `0` and `false` count as values.
 - **`require_every_execution: true`** is enforced on every call: `Variable 'x' must be provided on every execution (missing from current inputs)`.
 - **A variable that some agent assigns through `variable_assignments` is exempt** from both checks.
-- **An empty-string default counts as "no default".** `{"type": "str", "default": ""}` with `required: true` fails the first execute; with `required: false` the variable is simply absent from state and `{{ variables.x }}` stays as a literal placeholder. Use a non-empty sentinel (`"none yet"`). `0` and `false` defaults work.
+- **An empty-string default counts as "no default".** `{"type": "str", "default": ""}` with `required: true` fails the first execute; with `required: false` the variable is simply absent from state and `{{ variables.x }}` resolves to an empty string. Use a non-empty sentinel (`"none yet"`). `0` and `false` defaults work.
 - **`{{ variables.key }}` inside a default reads the `inputs` of this call**, not other variables' defaults. `"default": "Hi {{ variables.customer }}"` renders `Hi ` when `customer` was not sent in `inputs`, even if `customer` has a default. A pure `"{{ variables.key }}"` default keeps the input's type; an input that is absent gives an empty value, which drops the default.
 
 If assembly fails the run does not start. The exception is `VariableAssemblyError` (workflow and supervisor architectures re-raise it instead of falling back to a fresh state). How it surfaces on REST is **unverified**; expect HTTP 500 with `error.type = "execution_error"` and the message above (see `artaios-api` `references/errors.md`).
@@ -105,8 +105,8 @@ On an agent (`codebase/amas/framework/agents/llm_agent.py` `LLMAgentConfig.varia
 
 | Source value | Meaning |
 |---|---|
-| `"step.output.field"` | Copy a field of that agent's structured output. `step` may be the agent itself or an earlier one. Nested paths `a.output.x.y` work for dicts. |
-| `"step.output"` | Copy the text of that agent's last assistant message. |
+| `"<agent_name>.output.<field>"` | Copy a field of that agent's structured output. `<agent_name>` may be the agent itself or an earlier one. Nested paths `a.output.x.y` work for dicts. |
+| `"<agent_name>.output"` | Copy the text of that agent's last assistant message. |
 | any other string, number, bool | A static value, coerced to the variable's type (`"true"` -> `true`). A string counts as a static value unless its second dot-part is exactly `output`. |
 
 Behaviour (**checked** with `apply_variable_assignments`):
@@ -118,9 +118,9 @@ Behaviour (**checked** with `apply_variable_assignments`):
 - Assigned values persist across turns of the session (stored state).
 - Write the source without braces. The runtime strips a surrounding `{{ }}`, but the **validator rejects** `"{{ a.output.f }}"` (it treats `{{ a` as an agent name). Use `"a.output.f"`.
 
-Validator checks (`ConfigValidator._validate_variables`, **checked**): the variable must be declared; a `step.output.field` source needs `step` to exist, to have `structured_output`, and the field to exist in its schema; a static value must coerce to the declared type.
+Validator checks (`ConfigValidator._validate_variables`, **checked**): the variable must be declared; a `<agent_name>.output.<field>` source needs that agent to exist, to have `structured_output`, and the field to exist in its schema; a static value must coerce to the declared type.
 
-The platform's in-product builder additionally refuses variables that nothing reads and `variable_assignments` outside multi-step workflows (`codebase/amas/framework/tools/agent_config_builder/advanced_checks.py`). Those rules are not part of the REST validator; do not rely on them in either direction.
+The platform's in-product builder additionally refuses variables that nothing reads and `variable_assignments` outside multi-agent workflows (`codebase/amas/framework/tools/agent_config_builder/advanced_checks.py`). Those rules are not part of the REST validator; do not rely on them in either direction.
 
 ## 5. Passing values over REST
 

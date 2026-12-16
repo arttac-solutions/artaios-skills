@@ -97,10 +97,11 @@ const CONFIG = {
 /* ===================================================================
  * 2. ARTAIOS CLIENT - the ONLY code in this page that calls fetch.
  *
- * runAgent(role, input, { sessionKey, fixture }) -> Promise<{ text, data, raw }>
+ * runAgent(role, input, { sessionKey, inputs, fixture }) -> Promise<{ text, data, raw }>
  *   role:       a key of CONFIG.agents
  *   input:      the prompt string, built by an action
  *   sessionKey: one Artaios session per (role, sessionKey); default = one per role
+ *   inputs:     optional values for the agent's variables, sent as `inputs` on execute
  *   fixture:    demo mode only: key into DEMO_FIXTURES (the action id); ignored otherwise
  *   text:       the last assistant message
  *   data:       the answer parsed as JSON (whole answer, else last ```json block), or null
@@ -237,7 +238,7 @@ const ArtaiosClient = (() => {
       }
       const raw = await call("POST",
         "/api/v1/runtime/" + encodeURIComponent(sessionId) + "/execute/?agent_key=" + key,
-        { content: input });
+        Object.assign({ content: input }, opts.inputs ? { inputs: opts.inputs } : {}));
       const text = lastAssistantText(raw);
       if (!text) throw new Error("The agent returned no answer.");
       return { text, data: extractJson(text), raw };
@@ -274,6 +275,7 @@ const ACTIONS = [
     label: "Classify ticket",
     description: "Sets category and priority and summarizes the selected ticket in one sentence.",
     agent: "triage",
+    // inputs: (state) => ({ tone: "formal" }),   // optional: values for the agent's variables
     needs: "ticket",                                   // UI hint: needs a selected ticket
     input: (state) => {
       const t = selectedTicket(state);
@@ -390,7 +392,7 @@ async function runAction(actionId) {
   let result = null, failure = null;
   try {
     const prompt = action.input(state);
-    const answer = await runAgent(action.agent, prompt, { sessionKey: state.selectedId, fixture: action.id });
+    const answer = await runAgent(action.agent, prompt, { sessionKey: state.selectedId, inputs: action.inputs ? action.inputs(state) : undefined, fixture: action.id });
     if (answer.data === null) result = { unreadable: { actionId, text: answer.text } };
     else result = { state: action.apply(state, answer.data) };
   } catch (err) {

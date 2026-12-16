@@ -1,10 +1,10 @@
 # Structured output (answer fields)
 
-An agent normally answers in free text. With `structured_output` it answers with a JSON object whose fields you declare, so a later step, a branch condition or a variable can read single values.
+An agent normally answers in free text. With `structured_output` it answers with a JSON object whose fields you declare, so a later agent, a branch condition or a variable can read single values.
 
 Source paths are relative to the platform's `backend/` folder. **Checked** = run against the real config models or schema code (throwaway script, no LLM calls). Everything else is from reading the code; **unverified** marks what could not be confirmed.
 
-Use it only in a multi-step `workflow` where something reads the fields. For a single agent, or for a button agent that must return "a short explanation plus one JSON block", use a text answer and describe the JSON in the system prompt (see `references/prompts.md`): structured output replaces the whole answer by the bare JSON object. (The POC page client in `artaios-poc-page` accepts both forms, so a button agent may use structured output when it needs no explanation text.)
+Use it only in a multi-agent `workflow` where something reads the fields. For a single agent, or for a button agent that must return "a short explanation plus one JSON block", use a text answer and describe the JSON in the system prompt (see `references/prompts.md`): structured output replaces the whole answer by the bare JSON object. (The POC page client in `artaios-poc-page` accepts both forms, so a button agent may use structured output when it needs no explanation text.)
 
 ## 1. Config format
 
@@ -27,7 +27,7 @@ An agent field (`codebase/amas/framework/agents/llm_agent.py` `LLMAgentConfig.st
 
 A field definition has only `type` (required) and `description` (optional); any other key is rejected (**checked**: `Unknown field 'structured_output.schema.required'`). The description is passed to the model, so write it as an instruction.
 
-Field names are what you reference later as `{{ step.output.<field> }}`. Use plain identifiers (letters, digits, `_`); the template resolver only follows identifier-like names (`codebase/amas/framework/agents/prompts/substitute_prompt_variables.py` `output_reference`).
+Field names are what you reference later as `{{ <agent_name>.output.<field> }}`. Use plain identifiers (letters, digits, `_`); the template resolver only follows identifier-like names (`codebase/amas/framework/agents/prompts/substitute_prompt_variables.py` `output_reference`).
 
 ## 2. Allowed types
 
@@ -56,10 +56,10 @@ REST `POST /api/v1/agent/validate/` runs `ConfigValidator` (`codebase/amas/frame
 | Case | Result |
 |---|---|
 | Unknown key inside `structured_output` or a field | error |
-| `variable_assignments` source `step.output.field` where `step` has no `structured_output`, or the field is not in its schema | error |
-| Type string such as `enum[a,b]` or `str[]` | **valid** (not parsed at validation time) |
+| `variable_assignments` source `<agent_name>.output.<field>` where that agent has no `structured_output`, or the field is not in its schema | error |
+| Type string such as `enum[a,b]` or `str[]` | error on save (use only the types listed in section 2) |
 | Empty `schema` (`{}`) | **valid** |
-| `{{ step.output.field }}` in a prompt or condition naming a step or field that does not exist | **valid** |
+| `{{ <agent_name>.output.<field> }}` in a prompt or condition naming an agent or field that does not exist | **valid** |
 | `structured_output` on a `supervisor` agent | **valid**, but has no effect (section 6) |
 
 So a bad type or empty schema is discovered only when the agent runs: the run raises `Invalid schema: ...` inside the structured-output step (`llm_agent.py` `_produce_structured_output_body`) and, for a ReAct agent, falls back as described in section 5. **Test every agent with structured output with a real execute call** and check that the JSON came back.
@@ -71,9 +71,9 @@ The in-product builder is stricter (it refuses fields that nothing reads and con
 Where the result appears in the execute response (`POST /api/v1/runtime/{id}/execute/`, see `artaios-api`):
 
 - It is an ordinary assistant message in `messages`. Its `content` is the JSON object **as a string**, pretty-printed with 2-space indent (`json.dumps(..., indent=2, ensure_ascii=False)` in `_produce_structured_output_body`). Parse it with `json.loads`.
-- Each message carries `agent_name`, so with several steps you can pick the one you want. The platform's final answer is just the last assistant message; if the last step is the structured one, that is the JSON.
+- Each message carries `agent_name`, so with several agents you can pick the one you want. The platform's final answer is just the last assistant message; if the last agent is the structured one, that is the JSON.
 - There is no separate `structured_output` field in the REST response. The message `metadata.structured_output` flag set by the agent is **not** present on messages the HTTP endpoint assembles from stream events (`codebase/amas/views/api/v1/session_runtime_view.py` `extract_messages_from_events` builds `metadata` from thinking and finish reason only). Do not rely on it; identify the message by `agent_name` and by parsing.
-- To keep an intermediate step's JSON out of the response set `"streaming_config": {"show_output_to_user": false}` on that agent. The message then goes to the hidden (internal) history and its event is not published to the session stream (`codebase/amas/framework/execution_layer/system/distributed_streaming_callback.py` `emit_event`). The fields stay readable by later steps. By reading the code; not run against a live execute (**unverified** on REST).
+- To keep an intermediate agent's JSON out of the response set `"streaming_config": {"show_output_to_user": false}` on that agent. The message then goes to the hidden (internal) history and its event is not published to the session stream (`codebase/amas/framework/execution_layer/system/distributed_streaming_callback.py` `emit_event`). The fields stay readable by later steps. By reading the code; not run against a live execute (**unverified** on REST).
 - Because the model writes the object, validate it in your client: check keys and types, and treat `null`s as missing.
 
 ## 5. How it is produced (and how it fails)
@@ -87,17 +87,17 @@ For a `react_agent` (the only agent type besides `supervisor`; `codebase/amas/fr
 Consequences:
 
 - One extra model call per structured agent and turn.
-- The free-text turn from step 1 is also produced. By reading, nothing suppresses it, so with several `messages` the response can contain the agent's text followed by its JSON message. Take the last assistant message of that agent (or hide the agent, section 4).
+- The free-text turn before the JSON call is also produced. By reading, nothing suppresses it, so with several `messages` the response can contain the agent's text followed by its JSON message. Take the last assistant message of that agent (or hide the agent, section 4).
 - The JSON is emitted to streaming clients as **one** text chunk at the end of the turn, not token by token (`TextMessageStart`/`Content`/`End` with the full JSON as one delta).
-- **Failure is silent.** If the second call raises (bad schema, provider error), `end_node` logs it and returns the state without a structured output (`react_agent.py` `end_node`, `except Exception`). The run continues: the response contains the free-text answer, `{{ step.output.field }}` later renders as an empty string, and an assignment `step.output.field` logs "No structured output found" and keeps the old value. Budget refusals (`LLMCallRefused`) end the run as an error instead.
-- The step's context for the JSON call also lists earlier steps' structured outputs as "Previous Agent Outputs", so a later structured step sees them without a template.
+- **Failure is silent.** If the second call raises (bad schema, provider error), `end_node` logs it and returns the state without a structured output (`react_agent.py` `end_node`, `except Exception`). The run continues: the response contains the free-text answer, `{{ <agent_name>.output.<field> }}` later renders as an empty string, and an assignment `<agent_name>.output.<field>` logs "No structured output found" and keeps the old value. Budget refusals (`LLMCallRefused`) end the run as an error instead.
+- The context for the JSON call also lists earlier agents' structured outputs as "Previous Agent Outputs", so a later structured agent sees them without a template.
 
 ## 6. Interaction with multi-agent setups
 
-- In a `workflow` the object is stored in the state shared by all agents of the run. A downstream step reads it with `{{ step.output.field }}` in its `system_prompt` or in an edge `condition`, or an agent copies it into a variable with `variable_assignments` (`references/variables.md`). The producer must run **before** the reader (upstream in the edges), else the value is empty.
+- In a `workflow` the object is stored in the state shared by all agents of the run. A downstream agent reads it with `{{ <agent_name>.output.<field> }}` in its `system_prompt` or in an edge `condition`, or an agent copies it into a variable with `variable_assignments` (`references/variables.md`). The producer must run **before** the reader (upstream in the edges), else the value is empty.
 - In a `supervisor` team the field is accepted on the supervisor agent (it inherits `LLMAgentConfig`) but ignored: `SupervisorAgent._create_composed_agent` builds the internal routing and evaluation agents without it (`codebase/amas/framework/agents/supervisor_agent.py`). Supervised workers (`react_agent`) can have structured output; the supervisor's own prompt cannot read it (see `references/variables.md`, section 6). Prefer a workflow when you need machine-readable results from several roles.
 - Branch conditions do not read the JSON programmatically: the condition text is rendered with the fields substituted and a model answers it (`references/multi-agent.md`).
 
 ## 7. Example
 
-A two-step workflow where step 2 reads step 1's fields is in `references/multi-agent.md` (example 2) and validates against the real models.
+A two-agent workflow where the second agent reads the first one's fields is in `references/multi-agent.md` (example 2) and validates against the real models.

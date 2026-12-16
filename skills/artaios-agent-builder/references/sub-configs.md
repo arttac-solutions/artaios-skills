@@ -61,7 +61,7 @@ Model: `ReActAgentConfig` in `codebase/amas/framework/agents/react_agent.py`, ex
 | `memory_config` | object | none | Agent-level memory (below). |
 | `skills`, `skills_scope` | list, `assigned` \| `visible` | `[]`, `assigned` | Below. |
 | `sandbox` | object | none | A computer for the agent (below). |
-| `dependencies`, `outputs` | list | `[]` | Accepted, **not used by the runtime**. |
+| `dependencies`, `outputs` | list | `[]` | Do not use; being removed. |
 | `metadata` | object | `{}` | Free-form, hidden from the builder. |
 
 Supervisor-only fields: `supervised_agents`, `max_handoffs`, `return_to_supervisor`, `tools` (`multi-agent.md`).
