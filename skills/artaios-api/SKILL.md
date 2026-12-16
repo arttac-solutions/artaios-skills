@@ -113,4 +113,4 @@ More: `references/public-agents.md`.
 
 ## Not covered here
 
-Streaming and approvals (WebSocket API, see the public docs), knowledge bases/files/collections endpoints (summarised in `references/endpoints.md`).
+Streaming and approvals (WebSocket API, see the public docs), knowledge bases/files/collections endpoints (summarised in `references/endpoints.md`). Do not guess endpoints that are not listed here.
