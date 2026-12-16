@@ -45,7 +45,7 @@ Top level (`SystemConfig`; unknown keys are rejected):
 |---|---|
 | `name` | Required, at least 3 characters. Becomes the agent name; **unique per owner**. Renaming = changing this on update. |
 | `description` | Required. One sentence on what the agent does (not instructions). |
-| `architecture` | `workflow` (default; agents run along `edges`, one agent needs none) or `supervisor` (one supervisor hands work to `supervised_agents`, no `edges` allowed). Other enum values exist (`routing`, `orchestration`, `collaboration`); do not use them without a reason. |
+| `architecture` | `workflow` (default; agents run along `edges`, one agent needs none) or `supervisor` (one supervisor hands work to `supervised_agents`, no `edges` allowed). Other enum values exist (`routing`, `orchestration`, `collaboration`) and pass validation, but they fail at run time: do not use them. |
 | `entry_point` | Required. Name of the first agent in `agents` (or `START`). |
 | `agents` | Required, at least one. |
 | `edges` | Only for multi-agent workflows: `{"from": "START", "to": "a"}`, `{"from": "a", "to": "END"}`. A single agent needs none (adding them gives a suggestion to remove them). |
@@ -65,10 +65,10 @@ Per agent (`agents[]`; unknown keys are rejected):
 | `knowledge_bases` | List of `{"id": "<kb id>", "name": "...", "knowledge_base_type": "milvus"}`; ids come from `GET /api/v1/knowledge-bases/` (verify fields in the schema). Never invent ids. |
 | `kb_retrieval_mode` | `tool` (default for react_agent: the agent decides when to search) or `static`. |
 | `supervised_agents` | supervisor only: list of agent names. |
-| `structured_output`, `variable_assignments` | Pipeline-only advanced features. Do not use for button agents: the answer must stay text with one JSON block (below). |
+| `structured_output`, `variable_assignments` | Pipeline-only advanced features (answer fields, values carried between steps). Do not use for button agents: the answer must stay text with one JSON block (below). Details: `references/structured-output.md`, `references/variables.md`. |
 | `sandbox`, `skills` | Computer / skill features; gated by entitlements. Not for public or button agents. |
 
-Full field notes, edges/branches, supervisor example, YAML form: `references/config-reference.md`.
+Full field notes, edges/branches, supervisor example, YAML form: `references/config-reference.md`. The other reference pages are listed under "References" at the end.
 
 ## Finding valid values with only an API key
 
@@ -139,3 +139,17 @@ Short rules (full guide and templates in `references/prompts.md`):
 ## Worked example, end to end
 
 `references/worked-example.md` runs the whole loop with the helper script: validate, create, test, update, publish.
+
+## References
+
+Read a page only when the task needs it; each states which facts were checked against the platform and which are unverified.
+
+| File | Read it when |
+|---|---|
+| `references/config-reference.md` | You need the config shape, the one-agent / team / pipeline examples, YAML form, or what the validator accepts and rejects. Start here. |
+| `references/prompts.md` | You write or fix a system prompt, especially for a button agent that answers with one JSON block. |
+| `references/worked-example.md` | You want the whole loop (validate, create, test, update, publish) with the helper script. |
+| `references/variables.md` | The config declares `variables`, uses `{{ ... }}` templates (`{{ variables.x }}`, `{{ step.output.field }}`), `variable_assignments`, or the caller must pass values at run time (`inputs` on execute). Also when a placeholder shows up literally or empty in an answer. |
+| `references/structured-output.md` | A step must answer with fixed JSON fields for a later step or branch (`structured_output`), including allowed types, where the JSON appears in the REST response, and why it can silently fall back to text. |
+| `references/multi-agent.md` | More than one agent: supervisor teams (`supervised_agents`, hand-over), workflows with `edges`, branches (`boolean`/`literal`), loops, `recursion_limit`; has three complete valid example configs and a loop example. |
+| `references/sub-configs.md` | You need field-level detail (type, default, meaning) for `prompt_config`, `llm_config`, `streaming_config`, `tools` and approvals, `knowledge_bases`, `memory_config`, `skills`, `sandbox`, `platform_defaults`. |

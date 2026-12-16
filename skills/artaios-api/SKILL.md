@@ -55,7 +55,7 @@ python3 scripts/artaios.py POST /api/v1/agent/$ID/import_yaml/ @agent.yaml --yam
     "execution_time": 12.3, "metadata": {"execution_id": "...", "usage": {}}}
    ```
    - The answer is the **last message with `role: "assistant"`** in `messages`. There is no top-level `response` field.
-   - Optional body fields: `inputs` (object; readable in prompts as `{{ variables.key }}`), `correlation_id` (string), `timezone` (IANA name, e.g. `Europe/Berlin`). `content` may also be a list of content blocks (files: upload via `POST /api/v1/sessions/{id}/artifacts` first; see `references/endpoints.md`).
+   - Optional body fields: `inputs` (object; fills the config's declared `variables`, readable in prompts as `{{ variables.key }}`; rules in `artaios-agent-builder/references/variables.md`), `correlation_id` (string), `timezone` (IANA name, e.g. `Europe/Berlin`). `content` may also be a list of content blocks (files: upload via `POST /api/v1/sessions/{id}/artifacts` first; see `references/endpoints.md`).
    - The call blocks until the run ends. The server stops waiting after a limit (default 120 seconds in the source; a deployment can change it) and answers `500` with `error.type = "execution_error"`. Keep button-style tasks well below that and set the client timeout above it.
    - Use **one run at a time per session**; start a second session for parallel work.
 3. **Read back / control**: `GET /api/v1/runtime/{id}/messages/` (all messages, ascending), `GET /api/v1/runtime/{id}/status/`, `POST /api/v1/runtime/{id}/cancel/` (from a second connection while an execute is pending; `400 no_active_execution` otherwise).

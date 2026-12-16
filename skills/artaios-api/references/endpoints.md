@@ -51,6 +51,16 @@ Execute response: `id`, `object`, `status`, `created_at`, `completed_at`, `confi
 
 Failure answers: `500 {"error": {"type": "execution_error", "message": ...}}` (run failed or timed out), `403 account_disabled`, `404 not_found`.
 
+### Passing variables at run time
+
+If the agent's config declares `variables`, send their values in `inputs` on **each** execute call (there is no variables field on session creation):
+
+```json
+{"content": "Draft the reply.", "inputs": {"tone": "formal", "case_id": "C-1042"}}
+```
+
+Names not declared in the config are ignored; values are coerced to the declared type; values from earlier turns of the same session persist unless overridden; a required variable without value or default fails the first execute. Template syntax, defaults and the exact rules: `artaios-agent-builder/references/variables.md`.
+
 ## Files in a message
 
 1. `POST /sessions/{id}/artifacts` as `multipart/form-data` with field `file` (optional `title`) -> artifact id and URL.

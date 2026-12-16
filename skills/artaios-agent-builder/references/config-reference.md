@@ -2,6 +2,8 @@
 
 Source of truth: the platform's config models (`SystemConfig`, `BaseAgentConfig`, `ReActAgentConfig`, `SupervisorAgentConfig`, `PromptConfig`, `LLMConfig`, `ToolConfig`, `HITLConfig`, edge models) and the agent-building guide the in-product builder agent uses. Models forbid unknown keys, so a typo is an error, not ignored.
 
+Detail pages (read them when the config goes beyond one agent): `variables.md` (variables, `{{ }}` templates, `inputs`), `structured-output.md` (answer fields), `multi-agent.md` (teams, graphs, branches, examples), `sub-configs.md` (field table for tools, knowledge, memory, streaming, sandbox, skills).
+
 ## One agent (what you need 95% of the time)
 
 ```yaml
@@ -48,7 +50,7 @@ agents:
 
 ## Fixed pipeline with a branch (advanced)
 
-Only when fixed step order or a branch is required. A step's text answer can be read by later steps as `{{ step_name.output.field }}` when the step declares `structured_output`.
+Only when fixed step order or a branch is required. A later step reads a field of an earlier step as `{{ step_name.output.field }}` when that step declares `structured_output` (more in `multi-agent.md`).
 
 ```yaml
 architecture: workflow
@@ -80,23 +82,25 @@ edges:
   - {from: replier, to: END}
 ```
 
-Notes: `structured_output` types are `str`, `int`, `float`, `bool`, `list[str]`, `dict` (no enums); with it the agent's whole answer is that JSON. Quote the routing keys `"yes"`/`"no"`. Conditions are plain-English questions for a model, not code. A literal branch uses `condition_type: literal` with `possible_outputs`. The in-product builder refuses answer fields on single agents and teams; the REST validator behaviour for that case was not tested.
+Notes: details and more examples are in `multi-agent.md` (graphs, branches, supervisor teams), `structured-output.md` (answer fields, allowed types, how the JSON comes back) and `variables.md` (`variables`, `{{ ... }}` templates, passing values with `inputs`). Short version: branch conditions are always decided by a model, never evaluated as code; quote the routing keys `"yes"`/`"no"` in YAML; a step can read `{{ step.output.field }}` only from steps that ran before it. The in-product builder refuses answer fields on single agents and teams; the REST validator does not, so decide deliberately.
 
 ## Field details
 
-**SystemConfig**: `name` (3+ chars), `description`, `architecture`, `entry_point`, `agents`, `edges`, `variables`, `save_messages` (default true), `persistent_state` (default true), `recursion_limit` (bounded integer; leave the default), `memory_config`, `platform_defaults`.
+Every field below, one line each, with defaults and source references, is in `sub-configs.md`. The short version:
 
-**Agent (react_agent)**: `name`, `agent_type`, `description`, `prompt_config`, `llm_config`, `tools`, `knowledge_bases`, `kb_retrieval_mode` (`tool`|`static`), `max_iterations`, `streaming_config`, `structured_output`, `variable_assignments`, `dependencies`, `outputs`, `skills`, `skills_scope`, `sandbox`, `memory_config`, `metadata`. Prefer to set only `name`, `agent_type`, `description`, `prompt_config`, and when needed `tools` / `knowledge_bases`.
+**SystemConfig**: `name` (3+ chars), `description`, `architecture` (`workflow` or `supervisor`; the other enum values pass validation but do not run), `entry_point`, `agents`, `edges`, `variables` (`variables.md`), `save_messages` (default true), `persistent_state` (default true), `recursion_limit` (10 to 200, default 50; leave it unless a loop needs more), `memory_config`, `platform_defaults`.
 
-**prompt_config**: `system_prompt` (string), `few_shot_examples` (list of `{input, output}`, both required), `include_history` (`true`, `false` or a positive integer: the last N messages), `include_user_input`, `include_media_in_history`, `include_internal_messages`. For a button agent that gets one self-contained prompt per click, `include_history: false` keeps runs independent in a reused session; the page client reuses a session per (role, sessionKey), so decide deliberately.
+**Agent (react_agent)**: `name`, `agent_type`, `description`, `prompt_config`, `llm_config`, `tools`, `knowledge_bases`, `kb_retrieval_mode` (`tool`|`static`), `max_iterations`, `streaming_config`, `structured_output` (`structured-output.md`), `variable_assignments` (`variables.md`), `skills`, `skills_scope`, `sandbox`, `memory_config`, `metadata`. `dependencies` and `outputs` are accepted but the runtime ignores them. Prefer to set only `name`, `agent_type`, `description`, `prompt_config`, and when needed `tools` / `knowledge_bases`.
+
+**prompt_config**: `system_prompt` (the only place templates work besides edge conditions), `few_shot_examples` (`{input, output}`), `include_history` (`true`, `false` or a positive integer), `include_user_input`, `include_media_in_history`, `include_internal_messages`. For a button agent that gets one self-contained prompt per click, `include_history: false` keeps runs independent in a reused session; the page client reuses a session per (role, sessionKey), so decide deliberately.
 
 **llm_config**: `model` (name or display name from the accepted list), `temperature` (system-managed), `max_tokens`, `api_key` (never set). Unknown model names are rejected with the list of valid options.
 
-**tools[]**: a tool name string, or `{"name", "tool_type", "enabled", "config", "hitl_config"}`. `hitl_config`: `requires_human_approval` (opt in to a pause), `disable_human_approval` (opt out where the tool allows it), `confirmation_prompt`. `mandate_human_approval` is admin-controlled.
+**tools[]**: a tool name string, or `{"name", "tool_type", "enabled", "config", "hitl_config"}`; approvals are in `sub-configs.md` and in `SKILL.md`.
 
 **knowledge_bases[]**: `{"name": "...", "knowledge_base_type": "milvus", "id": "<kb id>", "enabled": true, "config": {"top_k": 10, ...}, "description": "..."}`. Keep file names and URLs out of prompts; describe the need generically.
 
-**Edges**: static `{"from": "A", "to": "B"}` (`from`/`to` are the JSON keys; `START` and `END` are the graph ends); dynamic (branch) with `from`, `condition`, `condition_type` (`boolean`|`literal`), `routing` or `possible_outputs`.
+**Edges**: static `{"from": "A", "to": "B"}` (`from`/`to` are the JSON keys; `START` and `END` are the graph ends); branch with `from`, `condition`, `condition_type` (`boolean`|`literal`), `routing` or `possible_outputs` (see `multi-agent.md`).
 
 ## Validator behaviour observed
 
@@ -112,3 +116,9 @@ Notes: `structured_output` types are `str`, `int`, `float`, `bool`, `list[str]`,
 | Tool object without `name`: `{"tool_type": "tavily_search"}` | valid |
 | Unknown key on an agent (`extra_field`) | error `Unknown field 'extra_field' in agent 'triage'` |
 | `tools: ["no_such_tool"]` | error `Tool 'no_such_tool' not found in registry or access denied` |
+| `structured_output` type `enum[a,b]` or `str[]` | valid (types are parsed only when the agent runs; see `structured-output.md`) |
+| `{{ ghost.output.x }}` naming no agent, or `{{ variables.nope }}` | valid (a typo gives an empty value or a literal placeholder at run time) |
+| `architecture: routing` (also `orchestration`, `collaboration`) | valid, but the run fails: only `workflow` and `supervisor` execute |
+| `variable_assignments` naming an undeclared variable or a missing structured field | error |
+| Variable named `history`, `user_input`, `full_history`, `prompts` or `variables` | error (reserved) |
+| `supervisor` agent with `edges`, or in a `workflow` | error |
