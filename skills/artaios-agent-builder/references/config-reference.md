@@ -1,6 +1,6 @@
 # Config reference
 
-Source of truth: the platform's config models (`SystemConfig`, `BaseAgentConfig`, `ReActAgentConfig`, `SupervisorAgentConfig`, `PromptConfig`, `LLMConfig`, `ToolConfig`, `HITLConfig`, edge models) and the agent-building guide the in-product builder agent uses. Models forbid unknown keys, so a typo is an error, not ignored.
+Source of truth: the platform's agent config schema and the agent-building guide the in-product builder agent uses. Models forbid unknown keys, so a typo is an error, not ignored.
 
 Detail pages (read them when the config goes beyond one agent): `variables.md` (variables, `{{ }}` templates, `inputs`), `structured-output.md` (answer fields), `multi-agent.md` (teams, graphs, branches, examples), `sub-configs.md` (field table for tools, knowledge, memory, streaming, sandbox, skills).
 
@@ -86,7 +86,7 @@ Notes: details and more examples are in `multi-agent.md` (graphs, branches, supe
 
 ## Field details
 
-Every field below, one line each, with defaults and source references, is in `sub-configs.md`. The short version:
+Every field below, one line each, with defaults, is in `sub-configs.md`. The short version:
 
 **SystemConfig**: `name` (3+ chars), `description`, `architecture` (`workflow` or `supervisor`), `entry_point`, `agents`, `edges`, `variables` (`variables.md`), `save_messages` (default true), `persistent_state` (default true), `recursion_limit` (10 to 200, default 50; leave it unless a loop needs more), `memory_config`, `platform_defaults`.
 

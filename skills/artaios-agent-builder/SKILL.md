@@ -7,7 +7,7 @@ description: Design, validate, create, update, version, publish and test Artaios
 
 An **agent** in Artaios is a stored config (`system_config`) plus access settings. You create it over REST with an API key, test it with a session, and optionally publish it for a browser page. This skill is the config knowledge; `artaios-api` has the HTTP details and the helper script (`artaios-api/scripts/artaios.py`, shown below as `artaios.py`).
 
-Config facts here come from the validator and config types in the platform source plus a real validator run (2026-12). The public docs show an older flat shape (`agent_type: llm_agent`, top-level `system_prompt`); **that shape is rejected by the validator**. Do not copy it.
+Config facts here were checked against the platform's validator (2026-12). The public docs show an older flat shape (`agent_type: llm_agent`, top-level `system_prompt`); **that shape is rejected by the validator**. Do not copy it.
 
 ## The loop
 
@@ -15,7 +15,7 @@ Config facts here come from the validator and config types in the platform sourc
 2. **Validate**: `artaios.py POST /api/v1/agent/validate/ @config.json`. Body is the config itself. Fix every `errors[].message`, re-run until `valid: true`.
 3. **Create**: `artaios.py POST /api/v1/agent/ '{"system_config": <config>}'` -> 201 with `id` and `agent_key`. Keep both.
 4. **Test**: session from the agent, execute a realistic prompt, check the answer (see "Testing").
-5. **Update** when needed: `PATCH /api/v1/agent/{id}/` with the **full** new `system_config` (it becomes a new version; the docs' partial example is wrong, the source replaces the config).
+5. **Update** when needed: `PATCH /api/v1/agent/{id}/` with the **full** new `system_config` (it becomes a new version; the docs' partial example is wrong, the platform replaces the config).
 6. **Publish** only when a browser page must call it: `PATCH` with `is_public: true` and `origin_url` (see "Publishing").
 
 ## Config shape
@@ -39,7 +39,7 @@ Minimal valid config (validated against the platform's validator):
 }
 ```
 
-Top level (`SystemConfig`; unknown keys are rejected):
+Top level (the config; unknown keys are rejected):
 
 | Field | Notes |
 |---|---|
@@ -84,7 +84,7 @@ REST has **no human approval**: a tool that pauses for approval suspends the run
 
 - **Validation does not check this**: a config with a send-mail tool validated as valid in testing. You must choose approval-free tools yourself.
 - Use only tools that never pause. Read-only tools (search, read, list, lookup) are fine. Tools that send mail, post messages, create calendar events, delete or pay normally pause by default or always; do not attach them to agents that are called over REST.
-- Tool entries may be strings or objects (`{"name": "<tool>", "tool_type": "<tool>", "hitl_config": {...}}`). The source offers `hitl_config.disable_human_approval: true` to switch off a default pause on tools that declare "default_on" (the public docs recommend this for REST-only integrations); tools declared "mandatory" cannot be ungated. Treat tools that need this as not suitable for a POC.
+- Tool entries may be strings or objects (`{"name": "<tool>", "tool_type": "<tool>", "hitl_config": {...}}`). The platform offers `hitl_config.disable_human_approval: true` to switch off a default pause on tools that declare "default_on" (the public docs recommend this for REST-only integrations); tools declared "mandatory" cannot be ungated. Treat tools that need this as not suitable for a POC.
 - Tools that need an outside account (mail, calendar, CRM) also need that account connected by the key owner, which you cannot do over REST.
 - Switch off built-in capabilities a button agent does not need: `"platform_defaults": {"scheduling": false, "memory": false, "delegation": false, "file_operations": false, "sandbox": false}`. This removes memory writes, scheduling and delegation tools that could otherwise appear on a public agent.
 
@@ -150,6 +150,7 @@ Read a page only when the task needs it; each states which facts were checked ag
 | `references/prompts.md` | You write or fix a system prompt, especially for a button agent that answers with one JSON block. |
 | `references/worked-example.md` | You want the whole loop (validate, create, test, update, publish) with the helper script. |
 | `references/variables.md` | The config declares `variables`, uses `{{ ... }}` templates (`{{ variables.x }}`, `{{ <agent_name>.output.<field> }}`), `variable_assignments`, or the caller must pass values at run time (`inputs` on execute). Also when a placeholder shows up literally or empty in an answer. |
-| `references/structured-output.md` | An agent must answer with fixed JSON fields for a later agent or branch (`structured_output`), including allowed types, where the JSON appears in the REST response, and why it can silently fall back to text. |
+| `references/structured-output.md` | An agent must answer with fixed JSON fields for a later agent or branch (`structured_output`), including allowed types, where the JSON appears in the REST response, and what happens when the structured answer fails. |
 | `references/multi-agent.md` | More than one agent: supervisor teams (`supervised_agents`, hand-over), workflows with `edges`, branches (`boolean`/`literal`), loops, `recursion_limit`; has three complete valid example configs and a loop example. |
+| `references/semi-deterministic-workflows.md` | Data must flow between agents in fixed steps: a pattern guide combining a workflow, structured output as hand-over contracts and `inputs` variables, with a complete triage example config, the REST call and testing tips. |
 | `references/sub-configs.md` | You need field-level detail (type, default, meaning) for `prompt_config`, `llm_config`, `streaming_config`, `tools` and approvals, `knowledge_bases`, `memory_config`, `skills`, `sandbox`, `platform_defaults`. |

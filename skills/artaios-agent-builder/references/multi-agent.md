@@ -2,9 +2,11 @@
 
 How an Artaios config runs more than one agent: the two architectures that work, how agents hand over work, what they share, how branches are decided, and three complete example configs (plus a review loop).
 
-Source paths are relative to the platform's `backend/` folder. **Checked** = run against the real config models or validator (throwaway script, no LLM calls). The example configs below were loaded through `SystemConfig` and `ConfigValidator` (all valid, no warnings); they were **not executed against a live model**. **Unverified** marks what could not be confirmed.
+**Checked** = confirmed against the platform's config validation. The example configs below validate without warnings; they were **not executed against a live model**. **Unverified** marks what could not be confirmed.
 
-Default rule (from the platform's own builder guide, `codebase/amas/framework/tools/agent_config_files/building_guide.txt`): use one `react_agent` for almost everything, including chained actions. Use a supervisor team only when the human explicitly wants separate specialist roles, and a multi-agent workflow only when a fixed order or a branch is required.
+For fixed steps that pass typed data along, see the pattern guide `references/semi-deterministic-workflows.md` (workflow + structured output + variables).
+
+Default rule (from the platform's own builder guide): use one `react_agent` for almost everything, including chained actions. Use a supervisor team only when the human explicitly wants separate specialist roles, and a multi-agent workflow only when a fixed order or a branch is required.
 
 ## 1. Architectures
 
@@ -15,13 +17,13 @@ Two architectures exist:
 | `workflow` (default) | Runs. Agents are graph nodes wired by `edges`. One agent needs no edges. |
 | `supervisor` | Runs. One `supervisor` agent hands work to its `supervised_agents`; no `edges` allowed. |
 
-Agent types: only `react_agent` and `supervisor` exist (**checked**: `llm_agent` -> `agent_type 'llm_agent' not found in registry`). A `supervisor` agent is allowed only in a `supervisor` architecture, exactly one per config; nested supervisors are rejected (`SystemConfig.validate_agents_for_architecture`, **checked**).
+Agent types: only `react_agent` and `supervisor` exist (**checked**: `llm_agent` -> `agent_type 'llm_agent' not found in registry`). A `supervisor` agent is allowed only in a `supervisor` architecture, exactly one per config; nested supervisors are rejected (**checked**).
 
 Other things that pass validation but are wrong (**checked**): two agents with the same `name` are not rejected, but `entry_point`, edges and `supervised_agents` refer to names, so keep them unique. `max_iterations: 0` is accepted.
 
 ## 2. What agents share
 
-All agents of one run read and write one state object (`codebase/amas/framework/core/types/base_agent_state.py` `BaseAgentState`, used as `GlobalState`):
+All agents of one run read and write one state object:
 
 | State | Content | Who reads it |
 |---|---|---|
@@ -35,26 +37,26 @@ Defaults mean a later agent sees **everything** the earlier ones said (`include_
 
 Each agent has its own `tools`, `knowledge_bases` and `llm_config`; only the state is shared. Tools, approvals, sandboxes and memory are per agent. REST has no human approval: keep approval-gated tools off every agent that runs over REST (see `SKILL.md`).
 
-What the REST caller gets back: the execute response lists every user-visible message of the run in order, each with `agent_name` (`codebase/amas/views/api/v1/session_runtime_view.py` `extract_messages_from_events`). In a pipeline, set `streaming_config.show_output_to_user: false` on intermediate agents so that the response ends with the final agent's answer only (by reading the code; **unverified** on a live REST call).
+What the REST caller gets back: the execute response lists every user-visible message of the run in order, each with `agent_name`. In a pipeline, set `streaming_config.show_output_to_user: false` on intermediate agents so that the response ends with the final agent's answer only (by reading the code; **unverified** on a live REST call).
 
 ## 3. Supervisor team
 
-Config shape (**checked**; model `SupervisorAgentConfig` in `codebase/amas/framework/agents/supervisor_agent.py`). Set `entry_point` to the supervisor's name: the field must still name a valid agent, but the graph always starts at the supervisor (`SupervisorWorkflowAssembly.build_graph` adds `START -> supervisor`).
+Config shape (**checked**). Set `entry_point` to the supervisor's name: the field must still name a valid agent, but the graph always starts at the supervisor.
 
 | Field (on the `supervisor` agent) | Default | Meaning |
 |---|---|---|
 | `supervised_agents` | required, at least one name | Agents of this config the supervisor can delegate to. Validated to exist. |
 | `return_to_supervisor` | `true` | After a worker finishes, control returns to the supervisor, which evaluates and may delegate again or end the turn. `false`: the run ends after the first worker. |
-| `max_handoffs` | `10` | **Not a handoff counter.** It is passed as `max_iterations` to the supervisor's internal routing/evaluation agents (`SupervisorAgent._create_composed_agent`), i.e. the tool-loop limit of each decision. The cap on a whole run is `recursion_limit`. |
+| `max_handoffs` | `10` | **Not a handoff counter.** It is passed as `max_iterations` to the supervisor's internal routing/evaluation agents, i.e. the tool-loop limit of each decision. The cap on a whole run is `recursion_limit`. |
 | `tools` | `[]` | The supervisor's own tools, besides the handoff tool. |
-| `prompt_config.system_prompt` | none | Appended to the platform's supervisor prompt (`codebase/amas/framework/agents/prompts/supervisor_agent.txt`). Describe the team and when to use whom. |
+| `prompt_config.system_prompt` | none | Appended to the platform's supervisor prompt. Describe the team and when to use whom. |
 | `llm_config`, `knowledge_bases`, `kb_retrieval_mode` | | Used by the internal routing and evaluation agents. |
 
-How a hand-over works (`codebase/amas/framework/architecture/supervisor.py` `SupervisorWorkflowAssembly`; `codebase/amas/framework/tools/handoff_tool.py` `AMASHandoffTool`):
+How a hand-over works:
 
 1. The graph always starts at the supervisor. The supervisor is internally a ReAct agent with an extra tool `agent_handoff(target_agent, goal, context)`; `target_agent` is an enum of `supervised_agents`. It can also just answer without handing off.
-2. The call stores an `AgentInstruction` (goal and context text) in state and routes to the worker node.
-3. The worker's first prompt is `handoff_instructions.txt` (goal, context) prepended to the worker's own `system_prompt` (`llm_agent.py` `_build_enhanced_prompt`). The worker also sees the shared message history, so the supervisor's `goal` and `context` strings are the way to pass the task.
+2. The call stores the instruction (goal and context text) in state and routes to the worker node.
+3. The worker's first prompt is the hand-over text (goal, context) prepended to the worker's own `system_prompt`. The worker also sees the shared message history, so the supervisor's `goal` and `context` strings are the way to pass the task.
 4. The worker runs its normal loop with its own tools. Its answer is shown to the user.
 5. With `return_to_supervisor: true` control goes back to the supervisor in "evaluation" mode; the supervisor prompt tells it not to repeat a single worker's answer and to hand off again only for open points.
 6. Worker failures return control to the supervisor instead of aborting the run.
@@ -65,7 +67,7 @@ Limits and gotchas:
 - A run ends when the supervisor answers without a handoff, or at `recursion_limit` (section 6).
 - Dynamic text: workers can use `{{ variables.x }}` and `{{ other.output.field }}`; the supervisor's own prompt probably cannot (`references/variables.md`, section 6).
 - `structured_output` on the supervisor is accepted and ignored (`references/structured-output.md`).
-- The platform default `delegation` (tools `list_agents`, `dispatch_agent`, `wait_for_agents`, `ask_dispatched_agent`) is a different mechanism: it starts *other saved agents* in separate unattended sessions. Its tools default to requiring human approval, so over REST set `"platform_defaults": {"delegation": false}` (`codebase/amas/framework/execution_layer/types/config_types.py` `PlatformDefaultsConfig`; `codebase/amas/framework/tools/agent_delegation/dispatch_agent.py`).
+- The platform default `delegation` (tools `list_agents`, `dispatch_agent`, `wait_for_agents`, `ask_dispatched_agent`) is a different mechanism: it starts *other saved agents* in separate unattended sessions. Its tools default to requiring human approval, so over REST set `"platform_defaults": {"delegation": false}`.
 
 ### Example 1: supervisor team (validated)
 
@@ -126,7 +128,7 @@ Limits and gotchas:
 
 ## 4. Workflow (graph)
 
-A `workflow` config is a LangGraph graph (`codebase/amas/framework/architecture/workflow.py` `WorkflowAssembly`):
+A `workflow` config is a graph of agents:
 
 - `entry_point`: name of the first agent (or `START`). The platform wires `START -> entry_point` itself; the explicit `{"from": "START", "to": "<entry>"}` edge that the platform's own starter configs include is harmless and conventional. Do not point a `START` edge at a *different* agent than `entry_point` (both would start; **unverified**).
 - Static edge: `{"from": "A", "to": "B"}`. Keys are literally `from` and `to`. `START` and `END` (also `__start__`/`__end__`) are the graph ends. An agent with no outgoing edge ends the run.
@@ -235,18 +237,18 @@ The reply to read is the last assistant message (`agent_name: "writer"`).
 
 ## 5. Conditional edges
 
-An edge with a `condition` is a branch (`codebase/amas/framework/execution_layer/types/config_types.py` `DynamicEdge`; evaluators in `codebase/amas/framework/architecture/conditional_edges/`). **Every condition is decided by a model, not evaluated as code.** There is no expression language: `==`, `>=`, `len()` inside a condition are read as prose.
+An edge with a `condition` is a branch. **Every condition is decided by a model, not evaluated as code.** There is no expression language: `==`, `>=`, `len()` inside a condition are read as prose.
 
 | `condition_type` | Extra field | The model decides | Target |
 |---|---|---|---|
 | `boolean` | `routing: {"yes": "<node>", "no": "<node>"}` (both keys required) | yes or no | `routing[answer]` |
 | `literal` | `possible_outputs: [<node>, ...]` (non-empty) | one node name | that node |
 
-How it runs (`boolean_edge.py`, `literal_edge.py`, `workflow.py` `_create_condition_evaluator`):
+How it runs:
 
 1. The `condition` text is template-substituted like a prompt (`{{ <agent_name>.output.<field> }}`, `{{ variables.x }}`, ...).
-2. The result is wrapped in a fixed routing prompt (`boolean_routing.txt` / `literal_routing.txt`) and sent as one schema-constrained model call. The model gets **only this text** (the call passes an empty context), not the conversation. Everything the decision needs must be put in with placeholders. For `literal`, write the condition as rules ("pick X for ..., Y for ..."); the prompt tells the model to apply the rules exactly.
-3. Up to 3 attempts. An answer that is not `yes`/`no` (boolean) or not one of `possible_outputs` or `END` (literal) counts as a failed attempt. If all fail, a `ConditionError` event is emitted and the run goes to `END` (it does not take a default branch).
+2. The result is wrapped in a fixed routing prompt and sent as one schema-constrained model call. The model gets **only this text** (the call passes an empty context), not the conversation. Everything the decision needs must be put in with placeholders. For `literal`, write the condition as rules ("pick X for ..., Y for ..."); the prompt tells the model to apply the rules exactly.
+3. Up to 3 attempts. An answer that is not `yes`/`no` (boolean) or not one of `possible_outputs` or `END` (literal) counts as a failed attempt. If all fail, a condition error event is emitted and the run goes to `END` (it does not take a default branch).
 4. `END` can be used as a target in `routing` or `possible_outputs`; it is always an allowed output.
 
 Other facts:
@@ -481,10 +483,10 @@ The reviewer's `approved` flag decides between finishing and redrafting; its `fe
 
 ## 6. `recursion_limit` and runaway loops
 
-`recursion_limit` (top level of the config) is the step budget of one turn, passed to the graph engine as its recursion limit (`codebase/amas/framework/architecture/base.py` `turn_step_budget`). Every agent step, branch evaluation and supervisor hand-over spends steps.
+`recursion_limit` (top level of the config) is the step budget of one turn, passed to the graph engine as its recursion limit. Every agent step, branch evaluation and supervisor hand-over spends steps.
 
-- Range: integer from 10 to 200, default 50. Values outside are validation errors (**checked**). The bounds and default come from deployment settings (`WORKFLOW_RECURSION_MIN`/`_MAX`/`_LIMIT` in `codebase/core/settings/defaults.py`); a deployment may change them.
+- Range: integer from 10 to 200, default 50. Values outside are validation errors (**checked**). The bounds and default come from deployment settings; a deployment may change them.
 - A config left at the default gets a larger budget in turns where an agent runs with a computer (`SANDBOX_TURN_STEP_BUDGET`); a value you set is used as is.
 - Size it to the longest legitimate path: a supervisor with 3 delegations needs roughly 3 x (hand-over + worker steps + evaluation). Raise it for review loops, but also bound the loop in the prompt ("at most 3 attempts").
 - What the caller sees when the limit is hit was not tested (**unverified**); expect a failed or truncated run rather than a clean answer.
-- `persistent_state: false` disables checkpointing and is refused when any agent has an approval-gated tool (`codebase/amas/framework/architecture/guards.py` `assert_hitl_compatible`). Leave it at the default `true`.
+- `persistent_state: false` disables checkpointing and is refused when any agent has an approval-gated tool. Leave it at the default `true`.

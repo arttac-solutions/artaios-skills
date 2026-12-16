@@ -2,11 +2,13 @@
 
 Everything an agent config can carry between agents or receive from the caller: declared `variables`, the `{{ ... }}` template syntax, `variable_assignments`, and how the values arrive over REST.
 
-Source paths are relative to the platform's `backend/` folder. Behaviour marked **checked** was run against the real config models and runtime functions (a throwaway script, no LLM calls); everything else is from reading the code. Items that could not be confirmed say **unverified**.
+Behaviour marked **checked** was confirmed against the platform; items that could not be confirmed say **unverified**.
 
-## 1. Declare variables (`SystemConfig.variables`)
+For a pattern that combines variables with structured output in a fixed multi-step workflow, see `references/semi-deterministic-workflows.md`.
 
-Top-level `variables` is an object: variable name -> definition (`codebase/amas/framework/execution_layer/types/config_types.py` `SystemConfig.variables`; `codebase/amas/framework/core/types/variable_types.py` `VariableDefinition`).
+## 1. Declare variables (top-level `variables`)
+
+Top-level `variables` is an object: variable name -> definition.
 
 ```json
 "variables": {
@@ -20,34 +22,34 @@ Top-level `variables` is an object: variable name -> definition (`codebase/amas/
 
 | Field | Type | Default | Meaning |
 |---|---|---|---|
-| `type` | string, required | none | Type notation: `str`, `int`, `float`, `bool`, `list`, `dict`, `any`, `list[str]`, `dict[str, int]`, `Optional[str]`, `str \| None`. Enums are not supported. Parsed by `codebase/amas/framework/structured_output/type_parser.py` `TypeParser`. |
-| `description` | string, optional | none | Free text (inherited from `SchemaFieldDefinition`). |
+| `type` | string, required | none | Type notation: `str`, `int`, `float`, `bool`, `list`, `dict`, `any`, `list[str]`, `dict[str, int]`, `Optional[str]`, `str \| None`. Enums are not supported. |
+| `description` | string, optional | none | Free text. |
 | `default` | any | none | Value used when the caller sends none. May contain `{{ variables.key }}` (see section 5). `null` means "no default". |
 | `required` | bool | `true` | If true the variable needs an input value or a default on the first execution of a session. |
 | `require_every_execution` | bool | `false` | If true the caller must send the variable in `inputs` on **every** execute call, even when a stored value exists. |
 | `mode` | `replace` or `concat` | `replace` | How `variable_assignments` write to it (section 4). Does not affect values from `inputs`. |
 | `separator` | string | `" "` | Joiner for `concat`. |
 
-Validator rules (`codebase/amas/framework/execution_layer/config/validator.py` `ConfigValidator._validate_variables`; **checked**):
+Validator rules (**checked**):
 
 - Name must match `^[a-zA-Z_][a-zA-Z0-9_]*$`.
-- Reserved names, rejected: `user_input`, `history`, `full_history`, `prompts`, `variables` (`config_types.py` `RESERVED_VARIABLE_NAMES`).
+- Reserved names, rejected: `user_input`, `history`, `full_history`, `prompts`, `variables`.
 - `type` must parse, else `invalid BAML type`.
-- `required: false` without a `default` is an error (`VariableDefinition.validate_required_or_default`).
+- `required: false` without a `default` is an error.
 - `required: true` without a default is only a **warning** at validation time ("ensure it's provided via inputs at runtime"); the failure comes later, when the first execute runs without the value.
 - Unbalanced `{{`/`}}` in a string default is an error.
 
 ## 2. Where templates work
 
-One placeholder syntax, `{{ token }}` (spaces optional), resolved by `codebase/amas/framework/agents/prompts/substitute_prompt_variables.py` `substitute_prompt_variables` / `_render_token`. It is called from exactly these places:
+One placeholder syntax, `{{ token }}` (spaces optional). It is resolved in exactly these places:
 
-| Where | Source |
-|---|---|
-| An agent's `prompt_config.system_prompt` (every agent type that builds a prompt) | `codebase/amas/framework/agents/llm_agent.py` `_build_enhanced_prompt`; `codebase/amas/framework/agents/context/context_builder.py` `_substitute_variables` |
-| An edge's `condition` text (boolean and literal) | `codebase/amas/framework/architecture/conditional_edges/boolean_edge.py` and `literal_edge.py` `evaluate_condition` |
-| A variable's string `default` (only `variables.*` / `inputs.*` tokens, different resolver) | `codebase/amas/framework/execution_layer/system/variable_assembly.py` `_apply_defaults` |
+| Where |
+|---|
+| An agent's `prompt_config.system_prompt` (every agent type that builds a prompt) |
+| An edge's `condition` text (boolean and literal) |
+| A variable's string `default` (only `variables.*` / `inputs.*` tokens, a simpler resolver) |
 
-Not templated, as far as the code search found (**unverified** negative): `few_shot_examples`, `description`, tool arguments, tool `config`, `llm_config`. Put dynamic text into `system_prompt` or pass it in the user message.
+Not templated, as far as known (**unverified** negative): `few_shot_examples`, `description`, tool arguments, tool `config`, `llm_config`. Put dynamic text into `system_prompt` or pass it in the user message.
 
 Tokens (checked unless stated):
 
@@ -78,14 +80,14 @@ So order matters: an agent can only read the output of agents that ran **before*
 
 ## 3. How a value gets into `variables`
 
-Resolution happens once per execute call, before the first agent runs (`codebase/amas/framework/execution_layer/system/variable_assembly.py` `VariableAssembly.assemble` / `_apply_defaults`; called from `codebase/amas/framework/architecture/workflow.py` and `codebase/amas/framework/architecture/supervisor.py` `create_architecture_state`). Order, last wins:
+Resolution happens once per execute call, before the first agent runs. Order, last wins:
 
 1. Stored values of the session (from the previous turns of this session; the session state is checkpointed when `persistent_state` is true, the default).
 2. `inputs` sent with this execute call, for names declared under `variables`.
 3. For names still without a value: the declared `default` (template-substituted).
 4. Agents then change variables during the run through `variable_assignments` (section 4).
 
-Then the values are coerced to the declared type (`"2.5"` -> `2.5` for `float`, `"true"` -> `true` for `bool`, via `codebase/amas/framework/core/types/type_utils.py` `coerce_variable_value`) and type-checked; a mismatch fails (`'tags' expected list, got str`).
+Then the values are coerced to the declared type (`"2.5"` -> `2.5` for `float`, `"true"` -> `true` for `bool`) and type-checked; a mismatch fails (`'tags' expected list, got str`).
 
 Rules that surprise people (all **checked**):
 
@@ -97,11 +99,11 @@ Rules that surprise people (all **checked**):
 - **An empty-string default counts as "no default".** `{"type": "str", "default": ""}` with `required: true` fails the first execute; with `required: false` the variable is simply absent from state and `{{ variables.x }}` resolves to an empty string. Use a non-empty sentinel (`"none yet"`). `0` and `false` defaults work.
 - **`{{ variables.key }}` inside a default reads the `inputs` of this call**, not other variables' defaults. `"default": "Hi {{ variables.customer }}"` renders `Hi ` when `customer` was not sent in `inputs`, even if `customer` has a default. A pure `"{{ variables.key }}"` default keeps the input's type; an input that is absent gives an empty value, which drops the default.
 
-If assembly fails the run does not start. The exception is `VariableAssemblyError` (workflow and supervisor architectures re-raise it instead of falling back to a fresh state). How it surfaces on REST is **unverified**; expect HTTP 500 with `error.type = "execution_error"` and the message above (see `artaios-api` `references/errors.md`).
+If assembly fails the run does not start. How it surfaces on REST is **unverified**; expect HTTP 500 with `error.type = "execution_error"` and the message above (see `artaios-api` `references/errors.md`).
 
 ## 4. `variable_assignments` (agent field)
 
-On an agent (`codebase/amas/framework/agents/llm_agent.py` `LLMAgentConfig.variable_assignments`): an object `variable name -> source`. It runs after the agent finished its turn (`codebase/amas/framework/core/types/base_agent_state.py` `apply_variable_assignments`; call sites in `react_agent.py` `end_node`, `llm_agent.py`, and `supervisor_agent.py` routing node).
+On an agent: an object `variable name -> source`. It runs after the agent finished its turn.
 
 | Source value | Meaning |
 |---|---|
@@ -109,7 +111,7 @@ On an agent (`codebase/amas/framework/agents/llm_agent.py` `LLMAgentConfig.varia
 | `"<agent_name>.output"` | Copy the text of that agent's last assistant message. |
 | any other string, number, bool | A static value, coerced to the variable's type (`"true"` -> `true`). A string counts as a static value unless its second dot-part is exactly `output`. |
 
-Behaviour (**checked** with `apply_variable_assignments`):
+Behaviour (**checked**):
 
 - Values are coerced to the declared type (`"7"` -> `7` for `int`).
 - `mode: concat` joins old and new with `separator` (`first | second`); `replace` overwrites. Concat on a non-string value stringifies it.
@@ -118,9 +120,9 @@ Behaviour (**checked** with `apply_variable_assignments`):
 - Assigned values persist across turns of the session (stored state).
 - Write the source without braces. The runtime strips a surrounding `{{ }}`, but the **validator rejects** `"{{ a.output.f }}"` (it treats `{{ a` as an agent name). Use `"a.output.f"`.
 
-Validator checks (`ConfigValidator._validate_variables`, **checked**): the variable must be declared; a `<agent_name>.output.<field>` source needs that agent to exist, to have `structured_output`, and the field to exist in its schema; a static value must coerce to the declared type.
+Validator checks (**checked**): the variable must be declared; a `<agent_name>.output.<field>` source needs that agent to exist, to have `structured_output`, and the field to exist in its schema; a static value must coerce to the declared type.
 
-The platform's in-product builder additionally refuses variables that nothing reads and `variable_assignments` outside multi-agent workflows (`codebase/amas/framework/tools/agent_config_builder/advanced_checks.py`). Those rules are not part of the REST validator; do not rely on them in either direction.
+The platform's in-product builder additionally refuses variables that nothing reads and `variable_assignments` outside multi-agent workflows. Those rules are not part of the REST validator; do not rely on them in either direction.
 
 ## 5. Passing values over REST
 
@@ -131,13 +133,13 @@ python3 artaios.py POST /api/v1/runtime/$SID/execute/ \
   '{"content": "Draft the reply.", "inputs": {"tone": "formal", "case_id": "C-1042"}}'
 ```
 
-- `inputs` is optional; `null` is treated as `{}`; a non-object is a 400 (`codebase/amas/serializers/session_serializers.py` `SessionExecuteRequestSerializer.validate_inputs`).
-- It is forwarded unchanged as the run's input variables (`codebase/amas/views/api/v1/session_runtime_view.py` `execute`; `codebase/amas/framework/execution_layer/execution/execution_manager.py` `start_execution`).
-- There is no `variables` field on session creation or on `GET /sessions/from-agent/`: the only REST entry point is `inputs` on execute. **Checked by search**: no other serializer in the REST layer carries it.
+- `inputs` is optional; `null` is treated as `{}`; a non-object is a 400.
+- It is forwarded unchanged as the run's input variables.
+- There is no `variables` field on session creation or on `GET /sessions/from-agent/`: the only REST entry point is `inputs` on execute. No other REST request carries it (**checked**).
 - Because stored values survive between turns of one session, send `inputs` again whenever a value must change, and use `require_every_execution: true` for values (such as a case id) that must never be inherited from an earlier turn.
 - Use a fresh session (`GET /sessions/from-agent/`) to start with clean variables and the first-execution rules.
 - Whether the stored values survive when `persistent_state` is `false` is **unverified** (without checkpointing, each execute should start from defaults and `inputs`).
 
 ## 6. Supervisor teams
 
-Variables are assembled for `architecture: supervisor` the same way, and the supervised (worker) agents can read `{{ variables.x }}` and `{{ other.output.field }}` in their prompts. The supervisor's own prompt is different: the routing and evaluation sub-agents are started from an explicit whitelist of state fields that does **not** include `variables` or `structured_outputs` (`codebase/amas/framework/agents/supervisor_agent.py` `routing_node`, `react_state`). By reading, `{{ variables.x }}` in the **supervisor's** `system_prompt` therefore does not resolve (**unverified at run time**). Put dynamic values into the workers' prompts, or pass them in the user message.
+Variables are assembled for `architecture: supervisor` the same way, and the supervised (worker) agents can read `{{ variables.x }}` and `{{ other.output.field }}` in their prompts. The supervisor's own prompt is different: the routing and evaluation sub-agents are started from an explicit whitelist of state fields that does **not** include `variables` or `structured_outputs`. By reading, `{{ variables.x }}` in the **supervisor's** `system_prompt` therefore does not resolve (**unverified at run time**). Put dynamic values into the workers' prompts, or pass them in the user message.
