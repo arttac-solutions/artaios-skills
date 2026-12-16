@@ -7,7 +7,7 @@ description: Call the Artaios REST API (https://api.artaios.ai) with an API key 
 
 Artaios runs AI agents. Over REST you manage agents, open a **session** for an agent, send it a message with **execute**, and read the answer. This skill covers authentication, sessions and runtime. Creating agents is in the `artaios-agent-builder` skill; building a demo page is in `artaios-poc-page`.
 
-Verified against the platform source (develop, 2026-12) and the public docs. Where they disagree, this skill follows the source and says so.
+Verified against the platform (2026-12) and the public docs. Where they disagree, this skill follows the platform and says so.
 
 ## Setup (what the human gives you)
 
@@ -56,7 +56,7 @@ python3 scripts/artaios.py POST /api/v1/agent/$ID/import_yaml/ @agent.yaml --yam
    ```
    - The answer is the **last message with `role: "assistant"`** in `messages`. There is no top-level `response` field.
    - Optional body fields: `inputs` (object; fills the config's declared `variables`, readable in prompts as `{{ variables.key }}`; rules in `artaios-agent-builder/references/variables.md`), `correlation_id` (string), `timezone` (IANA name, e.g. `Europe/Berlin`). `content` may also be a list of content blocks (files: upload via `POST /api/v1/sessions/{id}/artifacts` first; see `references/endpoints.md`).
-   - The call blocks until the run ends. The server stops waiting after a limit (default 120 seconds in the source; a deployment can change it) and answers `500` with `error.type = "execution_error"`. Keep button-style tasks well below that and set the client timeout above it.
+   - The call blocks until the run ends. The server stops waiting after a limit (default 120 seconds; a deployment can change it) and answers `500` with `error.type = "execution_error"`. Keep button-style tasks well below that and set the client timeout above it.
    - Use **one run at a time per session**; start a second session for parallel work.
 3. **Read back / control**: `GET /api/v1/runtime/{id}/messages/` (all messages, ascending), `GET /api/v1/runtime/{id}/status/`, `POST /api/v1/runtime/{id}/cancel/` (from a second connection while an execute is pending; `400 no_active_execution` otherwise).
 4. **Clean up**: `DELETE /api/v1/sessions/{id}/`.
@@ -98,12 +98,12 @@ A page in a browser must not hold an API key. Instead the owner publishes an age
 - `GET {base}/api/v1/sessions/from-agent/?agent_key=KEY`
 - `POST {base}/api/v1/runtime/{session_id}/execute/?agent_key=KEY`
 
-The browser sends the `Origin` header itself. Rules (from `public_request_helper.py`, `origin_utils.py`, `cors_cache.py`):
+The browser sends the `Origin` header itself. Rules:
 
 - The agent must be `is_public` and have at least one `origin_url`; `origin_url` is a comma-separated list of URLs (max 500 characters).
 - The request origin must match an entry on **host and port**; default ports (80/443) equal "no port"; a bare domain counts as https. A non-https origin is accepted only for `localhost`, `127.0.0.1`, `::1`.
 - CORS answers follow the same list: an origin that is registered on the agent gets CORS headers, so cross-origin `fetch` from that page works with no extra setup. `file://` pages have origin `null` and **never** work; serve over `http://localhost:<port>`.
-- Public calls work only on `from-agent` and `execute`. `messages`, `status` and `cancel` need an API key even though the public docs example suggests otherwise (the source removes public authentication from those routes).
+- Public calls work only on `from-agent` and `execute`. `messages`, `status` and `cancel` need an API key even though the public docs example suggests otherwise (public authentication is removed from those routes).
 - A visitor can only drive sessions that its own public entry created, cannot pin a `version` (use `environment` or omit), and cannot give an agent a sandbox.
 - **Security:** a public agent runs as its **owner**, with the owner's tools, connections and knowledge. Publish only agents whose tools and knowledge are safe to expose to anyone who can reach the page. Read-only, approval-free tools only.
 

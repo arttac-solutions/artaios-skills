@@ -1,6 +1,6 @@
 # Endpoint reference (API key access)
 
-Base: `https://api.artaios.ai`. Every path below starts with `/api/v1`. Send `x-api-key`. Verified in `amas/views/api/v1/urls.py` and the views it routes to (develop, 2026-12). The live schema (`/api/v1/schema/`) is the final word for field-level detail.
+Base: `https://api.artaios.ai`. Every path below starts with `/api/v1`. Send `x-api-key`. Verified against the platform (2026-12). The live schema (`/api/v1/schema/`) is the final word for field-level detail.
 
 **Slashes:** `sessions`, `runtime/...` accept paths with or without a trailing slash. The router-based resources (`agent/`, `collections/`, `files/`, `knowledge-bases/`) need the trailing slash; always send it.
 
@@ -71,9 +71,9 @@ Names not declared in the config are ignored; values are coerced to the declared
 
 `knowledge-bases/`, `collections/`, `files/` (router resources; list/create/get/update/delete) and `/sessions/{id}/queued-messages`. See the public docs sections "Knowledge Bases", "Collections" and "Files".
 
-## Quirks seen in the public docs (source wins)
+## Quirks seen in the public docs (the platform wins)
 
-- The docs show flat configs (`agent_type: llm_agent`, top-level `system_prompt`). The source validates a `SystemConfig` with an `agents` list; `llm_agent` is no longer an agent type. Use the shape in `artaios-agent-builder`.
-- The docs say `agent_key` is derived from the agent name. In the source it is a random UUID generated on create.
-- The docs example for PATCH sends a partial `system_config`. The source treats it as the new full config (it becomes a new version), so send the whole config.
+- The docs show flat configs (`agent_type: llm_agent`, top-level `system_prompt`). The platform validates a config with an `agents` list; `llm_agent` is no longer an agent type. Use the shape in `artaios-agent-builder`.
+- The docs say `agent_key` is derived from the agent name. In the platform it is a random UUID generated on create.
+- The docs example for PATCH sends a partial `system_config`. The platform treats it as the new full config (it becomes a new version), so send the whole config.
 - `from-agent` answers 201 (docs example implies 200).

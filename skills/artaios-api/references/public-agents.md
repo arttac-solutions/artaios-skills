@@ -1,7 +1,5 @@
 # Public agents in detail
 
-Source: `idp_user/auth/public_authentication.py`, `public_request_helper.py`, `core/origin_utils.py`, `core/cors_cache.py`, `session_runtime_view.py`, `agent_session_management_view.py`.
-
 ## Switching an agent to public
 
 1. Create the agent (it starts private).

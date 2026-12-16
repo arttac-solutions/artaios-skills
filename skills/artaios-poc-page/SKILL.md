@@ -110,7 +110,9 @@ Each action's prompt ends with an instruction like this, filled with its `output
 
 > Answer with a short explanation for a human, then exactly one JSON block in a fenced code block marked `json` with this shape: `{...}`. No other code blocks.
 
-Optional: an agent that only returns data may use **structured output** instead (`artaios-agent-builder`, `references/structured-output.md`). Its whole answer is then the bare JSON object, with no explanation and no fenced block. The REST validator does not check the field types, and a failed structured answer comes back as plain text, so test the agent once before you build on it. The text-plus-JSON-block answer stays the default.
+Optional: an agent that only returns data may use **structured output** instead (`artaios-agent-builder`, `references/structured-output.md`). Its whole answer is then the bare JSON object, with no explanation and no fenced block. A failed structured answer ends the run in an error, so test the agent once before you build on it. The text-plus-JSON-block answer stays the default.
+
+**One button, several steps:** a button may call one agent that runs a fixed multi-step workflow inside (extract, classify, branch, draft), with typed hand-overs and parameters passed as `inputs`. The page still uses one agent key and one execute call; see `artaios-agent-builder`, `references/semi-deterministic-workflows.md`.
 
 The client accepts both forms: it first tries `JSON.parse` on the whole answer; if that fails, it takes the **last** ```` ```json ```` block and parses that. It returns the result as `data`. If both fail, return `data: null` and show the `text` plus "The agent's answer could not be read" next to the button, with a Retry. **Do not repair JSON with regexes.**
 
